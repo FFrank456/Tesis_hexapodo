@@ -29,9 +29,14 @@ def test_fk_matches_matlab_model():
     assert np.allclose(p, [220.999, -129.260, 7.519], atol=1e-3)
 
 
-def test_fk_zero_pose_is_foot_sphere_center(kin):
-    """En el marco de la pata, q = 0 (estirada) da el centro de la esfera del pie leído de Fusion."""
-    assert np.allclose(kin.fk(np.zeros(3)) * 1000, kin.source["pie"]["centro_esfera_mm"], atol=1e-6)
+def test_fk_zero_pose_is_foot_tip(kin):
+    """Con punto_pie = punta, q = 0 da el punto de la esfera del pie más alejado del eje de J2:
+    está sobre la esfera y más lejos de J2 que el centro, en la misma dirección."""
+    tip, c, r = kin.fk(np.zeros(3)), kin.pc, kin.foot_radius
+    assert kin.foot_mode == "punta"
+    assert np.isclose(np.linalg.norm(tip - c), r, atol=1e-9)
+    assert np.linalg.norm(tip - kin.p2) > np.linalg.norm(c - kin.p2) + 0.99 * r
+    assert np.allclose(c * 1000, kin.source["pie"]["centro_esfera_mm"], atol=1e-6)
 
 
 def test_leg_frame_axes_and_signs(kin):

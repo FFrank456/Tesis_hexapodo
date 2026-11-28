@@ -42,6 +42,7 @@ class LegKinematics:
         cfg = cfg or load_config()
         self.cfg = cfg
         data = json.loads(resolve(cfg, cfg["geometria"]["medicion_fusion"]).read_text(encoding="utf-8"))
+        self._cfg_geo = cfg["geometria"]
         if data.get("formato") == "pata1_v2":
             self._load_v2(data, foot_point_mm)
         else:
@@ -56,8 +57,20 @@ class LegKinematics:
         self.p0 = np.array(data["J0"]["punto_mm"]) / 1000
         self.p1 = np.array(data["J1"]["punto_mm"]) / 1000
         self.p2 = np.array(data["J2"]["punto_mm"]) / 1000
-        self.pf = np.array(foot_point_mm if foot_point_mm is not None else data["pie"]["centro_esfera_mm"]) / 1000
+        # Pie: esfera de TibiaPunta. El efector final puede ser
+        #   "punta"        el punto de la esfera más alejado del eje de J2 (la punta de la pata), por defecto
+        #   "centro"       el centro de la esfera
+        #   "contacto"     el punto más bajo de la esfera en la pose cero
+        self.pc = np.array(data["pie"]["centro_esfera_mm"]) / 1000
         self.foot_radius = data["pie"]["radio_mm"] / 1000
+        d = self.pc - self.p2
+        d[1] = 0.0                                        # en el plano de flexión
+        self.foot_mode = self._cfg_geo.get("punto_pie", "punta")
+        tips = {"punta": self.pc + self.foot_radius * d / np.linalg.norm(d),
+                "centro": self.pc, "contacto": self.pc - np.array([0, 0, self.foot_radius])}
+        if self.foot_mode not in tips:
+            raise ValueError(f"geometria.punto_pie debe ser uno de {list(tips)}")
+        self.pf = np.array(foot_point_mm) / 1000 if foot_point_mm is not None else tips[self.foot_mode]
         R = np.array(data["marco"]["ejes_en_fusion_filas"])
         y = np.array(data["J1"]["eje"], float)
         y = y / np.linalg.norm(y) * np.sign(y[1])                   # +Y del marco
@@ -101,6 +114,8 @@ class LegKinematics:
         self.j1_axis_raw = np.array(j1["eje"], float)
 
     def _finish(self, cfg):
+        if not hasattr(self, "pc"):
+            self.pc = self.pf.copy()                        # geometría antigua: sin esfera
         self.c = self.p1 - self.p0
         self.f = self.p2 - self.p1
         self.t = self.pf - self.p2

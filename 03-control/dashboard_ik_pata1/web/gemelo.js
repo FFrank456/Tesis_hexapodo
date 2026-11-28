@@ -120,7 +120,7 @@ class Joint {
     if (!sat && !blocked) p.integ = cand;
     p.out = ramped; p.limited = sat || blocked; p.state = TRACK;
   }
-  frictionFF(pos, speed, valid, now) {
+  frictionFF(pos, speed, valid, now, hold) {
     const ic = this.ic, is = Math.max(this.is, this.ic);
     if (this.spd.ref === 0 || is <= 0 || !valid) { this.stuckSince = 0; this.breakaway = false; return 0; }
     const d = this.ctrlDir < 0 ? -1 : 1, proj = d * speed;
@@ -162,8 +162,9 @@ class Joint {
       if (proj > this.spd.ref + OVERSPEED) this.spd.integ = 0;
       this.spdUpdate(proj, now, innerHigh); this.speedCurrent = this.spd.out;
     }
-    this.fric = this.frictionFF(pos, speed, valid, now);
-    const part = this.speedCurrent + this.fric, hold = gravHold(this.grav, pos, positions);
+    const hold = gravHold(this.grav, pos, positions);
+    this.fric = this.frictionFF(pos, speed, valid, now, hold);
+    const part = this.speedCurrent + this.fric;
     this.gTerm = hold;
     let drive, iref;
     if (hold === 0) { drive = this.ctrlDir; iref = clamp(part, 0, this.ilim); }

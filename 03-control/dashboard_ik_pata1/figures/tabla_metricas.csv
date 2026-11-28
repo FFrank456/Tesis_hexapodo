@@ -1,33 +1,33 @@
 ﻿grupo,elemento,metrica,valor,unidad
-Verificación de la cinemática inversa,FK(IK(p)),error máximo,2.6143727386694524e-16,m
+Verificación de la cinemática inversa,FK(IK(p)),error máximo,2.758373975106498e-16,m
 Verificación de la cinemática inversa,FK(IK(p)),muestras,29791,
-Verificación de la cinemática inversa,Caja cartesiana,con solución dentro de límites,2940,
-Verificación de la cinemática inversa,Caja cartesiana,solución fuera de límites,7945,
-Verificación de la cinemática inversa,Caja cartesiana,fuera del alcance,9115,
-Error de posición del efector final,Punto a punto,RMSE,3.380361154423204,mm
-Error de posición del efector final,Punto a punto,error máximo,4.05586173248868,mm
-Error de posición del efector final,Punto a punto,error permanente,4.05586173248868,mm
-Error angular máximo por articulación,Punto a punto,Coxa,7.118583570918681,°
-Error angular máximo por articulación,Punto a punto,Fémur,18.769521708293546,°
-Error angular máximo por articulación,Punto a punto,Tibia,28.5900770704446,°
-Error de posición del efector final,Línea recta,RMSE,7.245194271333879,mm
-Error de posición del efector final,Línea recta,error máximo,12.64964766296342,mm
-Error de posición del efector final,Línea recta,error permanente,3.3224826065997144,mm
-Error angular máximo por articulación,Línea recta,Coxa,3.6561530408798664,°
-Error angular máximo por articulación,Línea recta,Fémur,4.599728546795464,°
-Error angular máximo por articulación,Línea recta,Tibia,5.3691973877589225,°
-Error de posición del efector final,Círculo,RMSE,9.500754070149446,mm
-Error de posición del efector final,Círculo,error máximo,16.535909924658704,mm
-Error de posición del efector final,Círculo,error permanente,4.025423157609246,mm
-Error angular máximo por articulación,Círculo,Coxa,3.408581067261312,°
-Error angular máximo por articulación,Círculo,Fémur,6.3548706990144,°
-Error angular máximo por articulación,Círculo,Tibia,6.9084332205886385,°
-Error de posición del efector final,Ciclo de paso,RMSE,12.958586972720923,mm
-Error de posición del efector final,Ciclo de paso,error máximo,21.808977400674024,mm
-Error de posición del efector final,Ciclo de paso,error permanente,3.9907295502644664,mm
-Error angular máximo por articulación,Ciclo de paso,Coxa,5.718633142101403,°
-Error angular máximo por articulación,Ciclo de paso,Fémur,9.4795526014539,°
-Error angular máximo por articulación,Ciclo de paso,Tibia,8.176178827535287,°
+Verificación de la cinemática inversa,Caja cartesiana,con solución dentro de límites,2825,
+Verificación de la cinemática inversa,Caja cartesiana,solución fuera de límites,8243,
+Verificación de la cinemática inversa,Caja cartesiana,fuera del alcance,8932,
+Error de posición del efector final,Punto a punto,RMSE,2.955593349841904,mm
+Error de posición del efector final,Punto a punto,error máximo,3.336954933395999,mm
+Error de posición del efector final,Punto a punto,error permanente,3.3369549333960005,mm
+Error angular máximo por articulación,Punto a punto,Coxa,6.882981800161181,°
+Error angular máximo por articulación,Punto a punto,Fémur,18.703013452810794,°
+Error angular máximo por articulación,Punto a punto,Tibia,27.290041330123074,°
+Error de posición del efector final,Línea recta,RMSE,6.44738742062094,mm
+Error de posición del efector final,Línea recta,error máximo,11.792834109162637,mm
+Error de posición del efector final,Línea recta,error permanente,3.854035437426544,mm
+Error angular máximo por articulación,Línea recta,Coxa,3.509509687486792,°
+Error angular máximo por articulación,Línea recta,Fémur,4.478897886055588,°
+Error angular máximo por articulación,Línea recta,Tibia,5.660892126443786,°
+Error de posición del efector final,Círculo,RMSE,8.426089070745093,mm
+Error de posición del efector final,Círculo,error máximo,16.686887200010265,mm
+Error de posición del efector final,Círculo,error permanente,4.195199224377043,mm
+Error angular máximo por articulación,Círculo,Coxa,3.193038009465736,°
+Error angular máximo por articulación,Círculo,Fémur,6.656597549761319,°
+Error angular máximo por articulación,Círculo,Tibia,6.8250145439126415,°
+Error de posición del efector final,Ciclo de paso,RMSE,13.755332972837854,mm
+Error de posición del efector final,Ciclo de paso,error máximo,25.9310157201543,mm
+Error de posición del efector final,Ciclo de paso,error permanente,3.5105831397009806,mm
+Error angular máximo por articulación,Ciclo de paso,Coxa,5.707851759933189,°
+Error angular máximo por articulación,Ciclo de paso,Fémur,9.497996978779858,°
+Error angular máximo por articulación,Ciclo de paso,Tibia,9.635095266443589,°
 Respuesta al escalón · lazo de corriente,Coxa,tr,0.007999999999999993,s
 Respuesta al escalón · lazo de corriente,Coxa,Mp,0.0,%
 Respuesta al escalón · lazo de corriente,Coxa,ts,0.013999999999999999,s
@@ -52,7 +52,7 @@ Lazo de posición · análisis lineal,Coxa,margen de fase,86.25784658786375,°
 Separación de frecuencias,Coxa,corriente/velocidad,34.226869863559145,×
 Separación de frecuencias,Coxa,velocidad/posición,3.7852018573533908,×
 Saturación durante el ciclo de paso,Coxa,PWM saturado,0.0,%
-Saturación durante el ciclo de paso,Coxa,ILIMIT alcanzado,9.4,%
+Saturación durante el ciclo de paso,Coxa,ILIMIT alcanzado,9.414285714285715,%
 Respuesta al escalón · lazo de corriente,Fémur,tr,0.007999999999999993,s
 Respuesta al escalón · lazo de corriente,Fémur,Mp,0.0,%
 Respuesta al escalón · lazo de corriente,Fémur,ts,0.013999999999999999,s
@@ -77,7 +77,7 @@ Lazo de posición · análisis lineal,Fémur,margen de fase,69.99466954695828,°
 Separación de frecuencias,Fémur,corriente/velocidad,35.308066588820004,×
 Separación de frecuencias,Fémur,velocidad/posición,2.6552905877969595,×
 Saturación durante el ciclo de paso,Fémur,PWM saturado,0.0,%
-Saturación durante el ciclo de paso,Fémur,ILIMIT alcanzado,6.8428571428571425,%
+Saturación durante el ciclo de paso,Fémur,ILIMIT alcanzado,5.5,%
 Respuesta al escalón · lazo de corriente,Tibia,tr,0.007999999999999993,s
 Respuesta al escalón · lazo de corriente,Tibia,Mp,0.0,%
 Respuesta al escalón · lazo de corriente,Tibia,ts,0.013999999999999999,s

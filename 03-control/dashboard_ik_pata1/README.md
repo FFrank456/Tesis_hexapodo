@@ -82,6 +82,12 @@ Pasos:
    En ~30 s salen en `figures/gemelo/`: g01 ángulos, g02 velocidad, g03 corriente, g04 esfuerzo de control, g05 par, g06 pie en 3D sobre la pata de Fusion y g07 error del pie, más `tabla_gemelo.csv` y `tabla_gemelo.tex`.
 7. Para todo con STOP o la tecla Esc.
 
+**Secuencias de paso:** *Ciclo de paso grande (varios pasos)* genera, por defecto, 3 pasos de 100 mm de largo y 30 mm de altura, con 16 puntos por ciclo y β = 0.5. Los parámetros son editables.
+- *Vista previa* dibuja los puntos numerados en 3D, el perfil avance–altura y los ángulos de la IK por punto. Marca en rojo los puntos sin solución.
+- *Puntos (CSV)* exporta la lista con su IK.
+- La misma figura para la tesis sale con `python figura_secuencia_paso.py`.
+- La matemática está explicada en [docs/matematica_cinematica_y_secuencias.md](docs/matematica_cinematica_y_secuencias.md).
+
 **Limitación:** por USB solo se mandan objetivos punto a punto, porque `PREF` reinicia el perfil de velocidad. El seguimiento continuo con *feed-forward* existe solo por CAN (SEGUIR desde la maestra).
 
 ### Geometría desde Fusion (MCP)

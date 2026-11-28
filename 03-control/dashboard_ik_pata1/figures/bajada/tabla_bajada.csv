@@ -1,0 +1,37 @@
+﻿grupo,elemento,metrica,valor,unidad
+Movimientos con la gravedad a favor,firmware actual,suelto ms,304.2307692307692,ms
+Movimientos con la gravedad a favor,firmware actual,sobrevel max,0.7623945249362623,rad/s
+Movimientos con la gravedad a favor,firmware actual,sobrepaso max mrad,0.11113058910318291,mrad
+Movimientos con la gravedad a favor,firmware actual,llegada media s,1.3293076923076923,s
+Movimientos con la gravedad a favor,firmware actual,no llegan,0.0,
+Movimientos con la gravedad a favor,firmware actual,error final max mrad,18.630081758726714,mrad
+Movimientos contra la gravedad,firmware actual,suelto ms,6.0,ms
+Movimientos contra la gravedad,firmware actual,sobrevel max,0.5548211683677577,rad/s
+Movimientos contra la gravedad,firmware actual,sobrepaso max mrad,0.0,mrad
+Movimientos contra la gravedad,firmware actual,llegada media s,1.4733750000000008,s
+Movimientos contra la gravedad,firmware actual,no llegan,0.0,
+Movimientos contra la gravedad,firmware actual,error final max mrad,18.869881212998422,mrad
+Movimientos con la gravedad a favor,A: empujón − gravedad,suelto ms,318.1538461538462,ms
+Movimientos con la gravedad a favor,A: empujón − gravedad,sobrevel max,0.5849967579171509,rad/s
+Movimientos con la gravedad a favor,A: empujón − gravedad,sobrepaso max mrad,0.0,mrad
+Movimientos con la gravedad a favor,A: empujón − gravedad,llegada media s,1.373333333333333,s
+Movimientos con la gravedad a favor,A: empujón − gravedad,no llegan,1.0,
+Movimientos con la gravedad a favor,A: empujón − gravedad,error final max mrad,20.373861622904222,mrad
+Movimientos contra la gravedad,A: empujón − gravedad,suelto ms,10.750000000000002,ms
+Movimientos contra la gravedad,A: empujón − gravedad,sobrevel max,0.5621626990506634,rad/s
+Movimientos contra la gravedad,A: empujón − gravedad,sobrepaso max mrad,0.0,mrad
+Movimientos contra la gravedad,A: empujón − gravedad,llegada media s,1.4490000000000003,s
+Movimientos contra la gravedad,A: empujón − gravedad,no llegan,0.0,
+Movimientos contra la gravedad,A: empujón − gravedad,error final max mrad,15.83806354221301,mrad
+Movimientos con la gravedad a favor,B: sostener,suelto ms,293.00000000000006,ms
+Movimientos con la gravedad a favor,B: sostener,sobrevel max,0.582565971736789,rad/s
+Movimientos con la gravedad a favor,B: sostener,sobrepaso max mrad,0.11113058910318291,mrad
+Movimientos con la gravedad a favor,B: sostener,llegada media s,1.331769230769231,s
+Movimientos con la gravedad a favor,B: sostener,no llegan,0.0,
+Movimientos con la gravedad a favor,B: sostener,error final max mrad,18.630081758726714,mrad
+Movimientos contra la gravedad,B: sostener,suelto ms,5.875,ms
+Movimientos contra la gravedad,B: sostener,sobrevel max,0.5548211683677577,rad/s
+Movimientos contra la gravedad,B: sostener,sobrepaso max mrad,0.0,mrad
+Movimientos contra la gravedad,B: sostener,llegada media s,1.4731250000000007,s
+Movimientos contra la gravedad,B: sostener,no llegan,0.0,
+Movimientos contra la gravedad,B: sostener,error final max mrad,18.869881212998422,mrad

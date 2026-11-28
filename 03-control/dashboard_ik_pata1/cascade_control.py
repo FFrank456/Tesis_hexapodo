@@ -215,6 +215,10 @@ class FirmwareJoint:
         self.fricb_ramp_us = int(c["fricb_rampa_s"][j] * 1e6)
         self.dither_pct, self.dither_hz = c["dither_pct"][j], c["dither_hz"][j]
         self.grav = c["gravedad"][j]
+        # "firmware" = réplica fiel del firmware. "empujon_neto" = propuesta A (empujón menos gravedad,
+        # probada en la pata el 28-nov y retirada) y "sostener" = propuesta B; ninguna está en el firmware.
+        self.variant = c.get("variante_bajada", "firmware")
+        assert self.variant in ("firmware", "empujon_neto", "sostener"), self.variant
         self.hold_brake = c["freno_en_hold"]
         self.control_dir = 1
         self.drive = 1
@@ -240,8 +244,17 @@ class FirmwareJoint:
             tot += t["g"] * math.cos(arg)
         return tot
 
-    def friction_ff(self, pos, speed, speed_valid, now):
+    def gravity_assists(self, hold):
+        """La gravedad empuja en el sentido pedido y basta para mantener el movimiento (vence la
+        fricción en movimiento Ic aun dejando GRAVITY_HOLD_MIN_A de sostén)."""
+        return hold * self.control_dir < 0 and abs(hold) > self.ic + 2 * GRAVITY_HOLD_MIN_A
+
+    def friction_ff(self, pos, speed, speed_valid, now, hold=0.0):
         ic, is_ = self.ic, max(self.is_, self.ic)
+        # Propuesta A (NO está en el firmware): si la gravedad empuja en el sentido pedido, Ic e Is se
+        # reducen en |gravedad|; con gravedad fuerte no queda empujón y no se suelta el motor al bajar.
+        if self.variant == "empujon_neto" and hold * self.control_dir < 0:
+            ic, is_ = max(0.0, ic - abs(hold)), max(0.0, is_ - abs(hold))
         if self.speed.ref == 0 or is_ <= 0 or not speed_valid:
             self.stuck_since = 0
             self.breakaway = False
@@ -280,6 +293,13 @@ class FirmwareJoint:
         if hold == 0.0:
             return self.control_dir, clamp(speed_part, 0.0, limit), False
         net = (-speed_part if self.control_dir < 0 else speed_part) + hold
+        # Variante B (propuesta descartada, NO está en el firmware): si la gravedad ayuda, no soltar ni empujar
+        # a favor: la corriente sigue sosteniendo (al menos GRAVITY_HOLD_MIN_A) y la bajada se regula
+        # quitando sostén.
+        if self.variant == "sostener" and self.gravity_assists(hold):
+            s = 1.0 if hold > 0 else -1.0
+            if s * net < GRAVITY_HOLD_MIN_A:
+                net = s * GRAVITY_HOLD_MIN_A
         drive = 1 if net >= 0 else -1
         mag = abs(net)
         return drive, (0.0 if mag < GRAVITY_HOLD_MIN_A else min(mag, limit)), mag >= limit
@@ -333,7 +353,7 @@ class FirmwareJoint:
 
         # Cascada -> corriente
         direction_change_brake = False
-        self.friction_term = self.friction_ff(pos, speed, speed_valid, now)
+        self.friction_term = self.friction_ff(pos, speed, speed_valid, now, self.gravity_hold(pos, positions))
         drive, iref, current_sat = self.cascade_current(self.speed_current + self.friction_term, pos, positions)
         self.pid.ref = iref
         if self.speed_current + self.friction_term >= self.speed.limit and not self.grav:

@@ -15,8 +15,8 @@
     {
       "tipo": "pie sobre el eje de la coxa (rho = 0; la coxa queda indeterminada)",
       "radio_mm": 0.0749,
-      "rho_min_mm": -10.208430106090917,
-      "rho_max_mm": 209.70687686740283,
+      "rho_min_mm": -19.647315497741463,
+      "rho_max_mm": 220.09766826206226,
       "dentro_de_limites": true
     }
   ],
@@ -26,7 +26,7 @@
     "coxa_axial_mm": 0.0,
     "femur_L1_mm": 60.00000000000001,
     "femur_angulo_deg": 0.0,
-    "tibia_L2_mm": 99.7164575197595,
+    "tibia_L2_mm": 110.10775751975949,
     "tibia_angulo_deg": -15.475933325593145,
     "desplazamiento_axial_total_mm": 0.0749
   },
@@ -46,13 +46,13 @@
   ],
   "ik": {
     "n_muestras": 29791,
-    "error_max_m": 2.6143727386694524e-16,
-    "error_medio_m": 6.47709667414783e-17,
+    "error_max_m": 2.758373975106498e-16,
+    "error_medio_m": 6.997679596901758e-17,
     "cerca_de_singular": 961,
     "caja_puntos": 20000,
-    "caja_dentro_limites": 2940,
-    "caja_fuera_limites": 7945,
-    "caja_fuera_alcance": 9115,
+    "caja_dentro_limites": 2825,
+    "caja_fuera_limites": 8243,
+    "caja_fuera_alcance": 8932,
     "caja_cilindro_coxa": 0
   }
 }

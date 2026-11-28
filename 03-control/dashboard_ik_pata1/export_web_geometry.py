@@ -30,7 +30,8 @@ def main():
         "fuente": f"{cfg['geometria']['medicion_fusion']} + config.yaml",
         "marco": "origen en el eje de la coxa; Z = eje de la coxa (arriba); X = a lo largo de la pata estirada; Y = Z x X"
                  if k.frame == "pata" else "marco raíz de Fusion",
-        "p0": mm(k.p0), "p1": mm(k.p1), "p2": mm(k.p2), "pf": mm(k.pf), "radio_pie": k.foot_radius * 1000,
+        "p0": mm(k.p0), "p1": mm(k.p1), "p2": mm(k.p2), "pf": mm(k.pf), "pc": mm(k.pc), "radio_pie": k.foot_radius * 1000,
+        "punto_pie": getattr(k, "foot_mode", "centro"),
         "a0": k.a0.tolist(), "a1": k.a1.tolist(), "a2": k.a2.tolist(),
         "u": k.u.tolist(), "r0": k.r0.tolist(), "s0": float(k.s0),
         "c_d": mm(k.c_d), "f_d": mm(k.f_d), "t_d": mm(k.t_d), "d_ax": float(k.d_ax * 1000),

@@ -17,6 +17,9 @@ geometria:
   # sigue en ../../01-mecanica/cinematica-directa-pata/medicion_fusion_u2.json.
   medicion_fusion: fusion/geometria_pata1_v2.json
   cuerpo_pie: TibiaPunta
+  # Efector final: "punta" = punto de la esfera del pie más alejado del eje de J2 (la punta de la pata),
+  # "centro" = centro de la esfera, "contacto" = punto más bajo de la esfera en la pose cero.
+  punto_pie: punta
   mallas: fusion/mallas_pata1_v2.npz
 articulaciones:
   nombres: [Coxa, Fémur, Tibia]
