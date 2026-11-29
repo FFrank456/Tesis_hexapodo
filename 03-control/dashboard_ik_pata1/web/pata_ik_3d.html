@@ -45,6 +45,7 @@
   .kpi h3 { margin:0 0 4px; font-size:13px; }
   .kpi .grid { display:grid; grid-template-columns: 1fr auto; gap:2px 10px; font-variant-numeric:tabular-nums; color:var(--ink2); font-size:12px; }
   .kpi .grid b { color:var(--ink); font-weight:600; text-align:right; }
+  .kpi .grid .sub { margin-top:6px; padding-top:4px; border-top:1px solid var(--line); color:var(--ink2); font-weight:600; font-size:11px; text-transform:uppercase; letter-spacing:.04em; }
   .charts { display:grid; grid-template-columns: repeat(3, 1fr); gap:8px; }
   .charts canvas { width:100%; height:170px; background:#fff; border:1px solid var(--line); border-radius:6px; display:block; }
   .rowlabel { grid-column: 1 / -1; font-size:12px; font-weight:600; color:var(--ink2); text-transform:uppercase; letter-spacing:.05em; margin-top:6px; }
@@ -412,6 +413,7 @@ function onT(line) {
     v[`tau${i}`] = torqueOf(s.cur, s.duty); v[`taut${i}`] = torqueOf(w.cur, w.duty);
   }
   store.push(t, v);
+  for (let i = 0; i < 3; i++) stepUpdate(t, i, qc[i] * DEG, qtw[i] * DEG, qRefC[i] * DEG, m[i].mode, m[i].state, sn[i].state);
   if (recording) recordRow();
   if (seq.running) seqTick();
   dirty = true;
@@ -763,7 +765,7 @@ specs.push({ canvas: document.getElementById("footChart"), title: "Error del pie
 const charts = new Graficas.Charts(store, specs);
 document.getElementById("win").onchange = (e) => { charts.window = +e.target.value; };
 document.getElementById("pause").onclick = (e) => { charts.paused = !charts.paused; e.target.textContent = charts.paused ? "Reanudar" : "Pausar"; };
-document.getElementById("clearCh").onclick = () => store.clear();
+document.getElementById("clearCh").onclick = () => { store.clear(); STEP.forEach(S => { S.ep = null; S.hist = []; }); };
 document.getElementById("pngCharts").onclick = () => {
   const cs = specs.map(s => s.canvas), cols = 3, w = cs[0].width, h = cs[0].height, rows = Math.ceil((cs.length - 1) / cols);
   const out = document.createElement("canvas"); out.width = w * cols; out.height = h * rows + cs[cs.length - 1].height;
@@ -772,6 +774,44 @@ document.getElementById("pngCharts").onclick = () => {
   x.drawImage(cs[cs.length - 1], 0, rows * h, out.width, cs[cs.length - 1].height);
   out.toBlob(bl => download(bl, "pata1_graficas_gemelo.png"));
 };
+
+/* =================================================================== respuesta a cada objetivo
+   Cada cambio de la referencia de posición (PREF) abre un "escalón" por articulación. Para la pata
+   real y para el gemelo se mide, en grados CAD:
+     sobrepaso  Mp = max(0, máx(signo(Δ)·(q − ref))) / |Δ| · 100 %
+     ts         tiempo desde el cambio hasta la última salida de la banda |q − ref| ≤ máx(2 %·|Δ|, tolerancia)
+     ess        |ref − q| una vez en HOLD (valor final), en ° y en % de |Δ|
+   Escalones de menos de 0.5° no entran en los promedios. */
+const STEP = [0, 1, 2].map(() => ({ ep: null, hist: [] }));
+const TOL_DEG = GEM.control.tolerancia_rad.map(x => x * DEG);
+function stepSide() { return { peak: 0, lastOut: NaN, inside: false, ess: NaN, hold: false }; }
+function stepUpdate(t, i, qReal, qTwin, ref, mode, stReal, stTwin) {
+  const S = STEP[i];
+  if (mode !== 3) { if (S.ep) { S.hist.push(S.ep); S.ep = null; } return; }
+  if (!S.ep || Math.abs(ref - S.ep.ref) > 1e-3) {
+    if (S.ep) S.hist.push(S.ep);
+    if (S.hist.length > 200) S.hist.shift();
+    const step = ref - qReal;
+    S.ep = { t0: t, ref, step, band: Math.max(0.02 * Math.abs(step), TOL_DEG[i]), real: stepSide(), twin: stepSide() };
+  }
+  const ep = S.ep, d = Math.sign(ep.step) || 1;
+  for (const [side, q, st] of [[ep.real, qReal, stReal], [ep.twin, qTwin, stTwin]]) {
+    if (!isFinite(q)) continue;
+    side.peak = Math.max(side.peak, d * (q - ep.ref));
+    side.inside = Math.abs(q - ep.ref) <= ep.band;
+    if (!side.inside) side.lastOut = t;
+    side.hold = st === 2;
+    if (side.hold) side.ess = Math.abs(ep.ref - q);
+  }
+}
+function stepMetrics(ep, side) {
+  const s = ep[side], a = Math.abs(ep.step);
+  return {
+    mp: a > 0 ? 100 * Math.max(0, s.peak) / a : NaN,
+    ts: s.inside ? (isFinite(s.lastOut) ? s.lastOut - ep.t0 : 0) : NaN,     // NaN = todavía fuera de la banda
+    ess: s.ess, essPct: a > 0 ? 100 * s.ess / a : NaN,
+  };
+}
 
 /* KPIs por articulación en la ventana visible */
 const kpiEl = document.getElementById("kpis");
@@ -790,12 +830,28 @@ function kpis() {
       if (tau === tau) tmax = Math.max(tmax, Math.abs(tau));
     }
     const f = (x, d) => isFinite(x) ? x.toFixed(d) : "—";
+    // Respuesta a los objetivos: último escalón y promedio de los terminados (|Δ| ≥ 0.5°)
+    const S = STEP[i], ep = S.ep || S.hist[S.hist.length - 1];
+    const done = S.hist.filter(e => Math.abs(e.step) >= 0.5);
+    const mean = (side, k) => { const v = done.map(e => stepMetrics(e, side)[k]).filter(isFinite); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : NaN; };
+    let stepHtml = `<span class="sub">Respuesta al objetivo</span><b class="sub">real · gemelo</b>`;
+    if (ep) {
+      const r = stepMetrics(ep, "real"), w = stepMetrics(ep, "twin");
+      stepHtml += `<span>último escalón Δ</span><b>${f(ep.step, 1)} ° (banda ±${f(ep.band, 2)} °)</b>` +
+        `<span>sobrepaso Mp</span><b>${f(r.mp, 1)} % · ${f(w.mp, 1)} %</b>` +
+        `<span>tiempo de establecimiento ts</span><b>${f(r.ts, 2)} s · ${f(w.ts, 2)} s</b>` +
+        `<span>error estacionario ess</span><b>${f(r.ess, 2)} ° (${f(r.essPct, 1)} %) · ${f(w.ess, 2)} ° (${f(w.essPct, 1)} %)</b>`;
+    } else stepHtml += `<span class="muted">sin objetivos todavía</span><b></b>`;
+    if (done.length) stepHtml +=
+      `<span>promedio de ${done.length} escalón(es): Mp</span><b>${f(mean("real", "mp"), 1)} % · ${f(mean("twin", "mp"), 1)} %</b>` +
+      `<span>ts medio</span><b>${f(mean("real", "ts"), 2)} s · ${f(mean("twin", "ts"), 2)} s</b>` +
+      `<span>ess medio</span><b>${f(mean("real", "ess"), 2)} ° (${f(mean("real", "essPct"), 1)} %) · ${f(mean("twin", "ess"), 2)} ° (${f(mean("twin", "essPct"), 1)} %)</b>`;
     document.getElementById("kpi" + i).innerHTML =
       `<span>RMSE ángulo real–gemelo</span><b>${f(Math.sqrt(se / n), 2)} °</b>` +
       `<span>RMSE ángulo real–referencia</span><b>${f(Math.sqrt(ser / nr), 2)} °</b>` +
       `<span>corriente rms</span><b>${f(Math.sqrt(irms / ni), 3)} A eq.</b>` +
       `<span>PWM medio · saturado</span><b>${f(um / nu, 0)} % · ${f(100 * sat / nu, 1)} %</b>` +
-      `<span>par máximo estimado</span><b>${f(tmax, 3)} N·m</b>`;
+      `<span>par máximo estimado</span><b>${f(tmax, 3)} N·m</b>` + stepHtml;
   }
 }
 

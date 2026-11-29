@@ -36,10 +36,11 @@ articulaciones:
   #   coxa  -0.5…1.5   (pata_MOD_DRV/CLAUDE.md:83)
   #   fémur ±1.04      (grilla de la calibración del 20-nov, identificacion…:57)
   #   tibia ±1.4       (prueba del 20-nov, identificacion…:66; topes cerca de ±1.75)
+  #   29-nov: fémur y tibia ampliados a ±1.8 a pedido del usuario
   limites_encoder_rad:
     - [-0.5, 1.5]
-    - [-1.04, 1.04]
-    - [-1.4, 1.4]
+    - [-1.8, 1.8]
+    - [-1.8, 1.8]
 
 cinematica_inversa:
   # Rama del codo. -1 = la misma rama de la pose cero (rodilla hacia arriba).
