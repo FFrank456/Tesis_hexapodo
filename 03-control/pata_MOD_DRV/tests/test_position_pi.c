@@ -68,5 +68,23 @@ int main(void){
         CHECK(position_pi_update(&p,sign*.09,0,2040000,false));
         CHECK(p.output_rad_s==0);
     }
+    /* CAN SEGUIR: a moving trajectory has no target band and adds its speed. */
+    p=initial();p.kp=2;p.ki=0;p.accel_rad_s2=100;p.reference_rad=.01;
+    p.following=true;p.feedforward_rad_s=.5f;
+    CHECK(position_pi_update(&p,0,.5f,1020000,false));
+    CHECK(p.state==POSITION_TRACK && fabsf(p.output_rad_s-.52f)<1e-6f);
+    p.following=false;p.feedforward_rad_s=0;
+    CHECK(position_pi_update(&p,0,.5f,1040000,false));CHECK(p.state==POSITION_ARRIVING && p.output_rad_s==0);
+    /* A still trajectory (|ff| below FOLLOW_STILL) keeps the normal band. */
+    p=initial();p.kp=2;p.ki=0;p.accel_rad_s2=100;p.reference_rad=-.015;p.following=true;p.feedforward_rad_s=.01f;
+    CHECK(position_pi_update(&p,0,0,1020000,false));CHECK(p.state==POSITION_ARRIVING && p.output_rad_s==0);
+    /* A small request against the direction is taken as zero: no reversal. */
+    p=initial();p.kp=2;p.ki=0;p.accel_rad_s2=100;p.reference_rad=-.03;p.following=true;p.feedforward_rad_s=.03f;
+    CHECK(position_pi_update(&p,0,0,1020000,false));
+    CHECK(p.state==POSITION_TRACK && p.direction==1 && p.output_rad_s==0);
+    /* A real turn of the trajectory still goes through REVERSING. */
+    p.feedforward_rad_s=-.4f;
+    CHECK(position_pi_update(&p,0,0,1040000,false));CHECK(p.state==POSITION_REVERSING);
+    position_pi_reset(&p);CHECK(!p.following && p.feedforward_rad_s==0);
     puts("PASS: position PI and bidirectional approach envelope");
 }

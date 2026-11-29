@@ -9,7 +9,7 @@ Tesis de Alfredo Erazo (UTEC): sistema cooperativo de dos hexápodos bioinspirad
 |---|---|
 | `01-mecanica/` | Diseño mecánico (Fusion) |
 | `02-electronica/` | Placas, incluida la MOD_DRV |
-| `03-control/` | Firmware. El trabajo activo está en `03-control/pata_MOD_DRV/` (control en cascada de una pata, con su propio `CLAUDE.md`) y en `03-control/pata_lazo_abierto/` (ciclo de paso de toda la pata en lazo abierto, también con su `CLAUDE.md`) |
+| `03-control/` | Firmware. El trabajo activo está en `03-control/pata_MOD_DRV/` (control en cascada de una pata, con su propio `CLAUDE.md`), en `03-control/prueba_can/` (maestra ESP32-S3 y CAN) y en `03-control/robot_control/` (página que controla las 6 patas desde la PC, por USB o por la maestra; ver su README) |
 | `04-navegacion/` | Navegación de la Unidad 1 |
 | `05-documentacion/` | Notas de la tesis (bóveda tipo Obsidian) |
 

@@ -26,6 +26,23 @@ static const float k_dir[6] = {0.785398f, 1.570796f, 2.356194f, -2.356194f, -1.5
 static const float k_signo[3] = {1.0f, -1.0f, 1.0f};
 static const float k_min[3] = {-0.5f, -1.0f, -1.0f};
 static const float k_max[3] = {0.6f, 1.0f, 0.7f};
+/* Rango que acepta la pata por CAN, en SU encoder (can_protocol.h). */
+static const float k_can_min[3] = {-0.5f, -1.0f, -1.0f};
+static const float k_can_max[3] = {1.5f, 1.0f, 0.7f};
+
+/* Signo del encoder de cada pata respecto de la pata 1 (que es la del modelo):
+ * q_pata = signo * q_modelo. Medido a mano el 27-nov (subir/bajar fémur y tibia,
+ * coxa en sentido horario): 2 coxa y tibia, 3 y 4 fémur y tibia, 5 tibia, 6 fémur.
+ * Se cambia con el comando "signos" de la maestra (robot_sim.c). */
+static const float k_inv_def[6][3] = {
+    {1.0f, 1.0f, 1.0f},
+    {-1.0f, 1.0f, -1.0f},
+    {1.0f, -1.0f, -1.0f},
+    {-1.0f, -1.0f, -1.0f},   /* 29-nov: coxa de la pata 4 invertida (vista en el gemelo) */
+    {1.0f, 1.0f, -1.0f},
+    {1.0f, -1.0f, 1.0f},
+};
+static float s_inv[18];
 
 /* Inicio del vuelo de cada posicion dentro del ciclo. */
 static const float k_desfase[3][6] = {
@@ -88,6 +105,43 @@ int robot_inversa(const float pie[3], float q[3])
     q[2] = th2 * k_signo[2];
     for (int i = 0; i < 3; i++) {
         if (q[i] < k_min[i] || q[i] > k_max[i]) return ROBOT_LIM_COXA + i;
+    }
+    return ROBOT_OK;
+}
+
+float robot_signo(int pos, int j)
+{
+    float s = s_inv[pos * 3 + j];
+    if (!(s > 0.5f || s < -0.5f)) s = k_inv_def[pos][j];
+    return s;
+}
+
+void robot_poner_signo(int pos, int j, float s)
+{
+    s_inv[pos * 3 + j] = s < 0.0f ? -1.0f : 1.0f;
+}
+
+/* Directa con los angulos del encoder de la pata pos. */
+void robot_directa_pata(int pos, const float q[3], float pie[3])
+{
+    float qr[3];
+    for (int j = 0; j < 3; j++) qr[j] = q[j] * robot_signo(pos, j);
+    robot_directa(qr, pie);
+}
+
+/* Inversa para la pata pos: devuelve los angulos de SU encoder. Ademas de los
+ * limites del modelo exige el rango del CAN en el encoder de esa pata. */
+int robot_inversa_pata(int pos, const float pie[3], float q[3])
+{
+    float qr[3];
+    qr[0] = 0.0f;
+    qr[1] = 0.0f;
+    qr[2] = 0.0f;
+    int r = robot_inversa(pie, qr);
+    for (int j = 0; j < 3; j++) q[j] = qr[j] * robot_signo(pos, j);
+    if (r != ROBOT_OK) return r;
+    for (int j = 0; j < 3; j++) {
+        if (q[j] < k_can_min[j] || q[j] > k_can_max[j]) return ROBOT_LIM_COXA + j;
     }
     return ROBOT_OK;
 }
@@ -187,7 +241,7 @@ int robot_marcha(const robot_cfg_t *c, float fase, robot_pata_t pata[ROBOT_PATAS
         pata[i].pie[2] = nom[2] + z;
         float pj[3];
         robot_cuerpo_a_j0(i, pata[i].pie, pj);
-        pata[i].motivo = robot_inversa(pj, pata[i].q);
+        pata[i].motivo = robot_inversa_pata(i, pj, pata[i].q);
         if (res == ROBOT_OK) res = pata[i].motivo;
     }
     *margen = robot_margen(pata);
@@ -212,7 +266,7 @@ static float robot_punto_seg(float px, float py, float ax, float ay, float bx, f
 
 /* Separacion en planta entre las patas i y j, vistas como el segmento J0 -> pie. Si una
  * cruza a la otra vale 0. */
-static float robot_separacion(const robot_pata_t pata[ROBOT_PATAS], int i, int j)
+float robot_separacion(const robot_pata_t pata[ROBOT_PATAS], int i, int j)
 {
     float ax = k_x[i];
     float ay = k_y[i];

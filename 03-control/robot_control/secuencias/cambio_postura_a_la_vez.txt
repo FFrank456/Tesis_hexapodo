@@ -1,0 +1,11 @@
+# De la postura recogida (pie en ~114, 6, -46: fémur -1,05 rad, tibia 2,03 rad) a la postura (144, 0, -85):
+# fémur -0,22 rad, tibia 1,19 rad. Las 4 patas a la vez, 6 s. Validada: 0,26 rad/s max.
+# Ojo: la tibia en 2,03 rad está fuera del rango (±1,8): la página arranca la consigna en 1,8 (salto de 0,23 rad).
+1  6   144 0 -85  P
+1  2   144 0 -85  P
+2  6   144 0 -85  P
+2  2   144 0 -85  P
+3  6   144 0 -85  P
+3  2   144 0 -85  P
+4  6   144 0 -85  P
+4  2   144 0 -85  P

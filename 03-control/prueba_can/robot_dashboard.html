@@ -10,7 +10,9 @@
 body { margin:0; background:var(--bg); color:var(--text); font:14px/1.4 "Segoe UI",system-ui,sans-serif; }
 header { position:sticky; top:0; z-index:2; background:var(--bg); display:flex; flex-wrap:wrap; gap:10px; align-items:center; padding:10px 16px; border-bottom:1px solid var(--line); }
 h1 { font-size:20px; margin:0; font-weight:600; } h2 { font-size:15px; margin:0 0 8px; }
-button,input,select { font:inherit; color:var(--text); background:var(--panel2); border:1px solid var(--line); border-radius:6px; padding:6px 10px; }
+button,input,select,textarea { font:inherit; color:var(--text); background:var(--panel2); border:1px solid var(--line); border-radius:6px; padding:6px 10px; }
+textarea { width:100%; font:13px/1.45 Consolas,monospace; resize:vertical; margin:8px 0; }
+button.go { background:#1d5e3a; border-color:#2f8a57; font-weight:600; }
 button { cursor:pointer; } button:disabled,input:disabled,select:disabled { opacity:.45; cursor:default; }
 button:hover:not(:disabled) { border-color:var(--accent); }
 button.primary,button.on { background:#1f4f6b; border-color:#2c6f95; }
@@ -24,7 +26,7 @@ main { padding:12px 16px 24px; display:grid; gap:12px; }
 .legs { display:grid; grid-template-columns:repeat(auto-fit,minmax(215px,1fr)); gap:10px; }
 @media (max-width:900px) { .grid { grid-template-columns:minmax(0,1fr); } }
 canvas { width:100%; display:block; background:var(--panel2); border-radius:6px; }
-#top { height:430px; } #side { height:260px; } #phase { height:190px; } #hist { height:260px; }
+#top { height:430px; } #side { height:260px; } #phase { height:190px; } #hist, #shist { height:260px; }
 .leg { cursor:pointer; } .leg.sel { border-color:var(--accent); }
 .leg b { font-size:15px; } .hint { color:var(--muted); font-size:12px; }
 .kv { display:grid; grid-template-columns:auto 1fr 1fr 1fr; gap:2px 8px; font-size:12px; font-variant-numeric:tabular-nums; margin-top:6px; }
@@ -47,9 +49,9 @@ table { border-collapse:collapse; width:100%; font-size:13px; } th,td { text-ali
   <button class="stop" id="paro" title="PARO general (Esc): suelta los motores">PARO</button>
 </header>
 <main>
-  <div class="notice"><b>Fase 1: solo lectura y simulación.</b> Esta página no arma ni mueve motores. La línea llena es la lectura real de los encoders y la discontinua, la simulación. El frente es el lado de las patas 1 y 6; derecha (1, 2, 3) e izquierda (4, 5, 6) son las de quien lo mira de frente.</div>
+  <div class="notice"><b>Robot, Pata y Marcha: solo lectura y simulación.</b> <b>Secuencia sí arma y mueve las patas.</b> La línea llena es la lectura real de los encoders y la discontinua, la simulación o la consigna. El frente es el lado de las patas 1 y 6; derecha (1, 2, 3) e izquierda (4, 5, 6) son las de quien lo mira de frente.</div>
   <div class="notice" id="noserial" hidden>Este navegador no tiene Web Serial. Abre la página en Chrome o Edge.</div>
-  <nav class="row" id="tabs"><button data-t="robot" class="on">Robot</button><button data-t="pata">Pata</button><button data-t="marcha">Marcha</button><button data-t="diag">Diagnóstico</button></nav>
+  <nav class="row" id="tabs"><button data-t="robot" class="on">Robot</button><button data-t="pata">Pata</button><button data-t="marcha">Marcha</button><button data-t="sec">Secuencia</button><button data-t="diag">Diagnóstico</button></nav>
 
   <section data-p="robot" class="grid">
     <div class="card"><h2>Vista superior</h2><canvas id="top"></canvas></div>
@@ -78,14 +80,36 @@ table { border-collapse:collapse; width:100%; font-size:13px; } th,td { text-ali
       <div class="row" style="margin-top:10px"><button class="primary" id="mSend">Comprobar y aplicar</button><button data-c="guardar">Guardar en la maestra</button><button data-c="robot defecto">Valores iniciales</button></div>
       <p id="mRes" class="hint">La maestra comprueba alcance, límites, estabilidad, choques y velocidad de todo el ciclo. Si algo falla, conserva los valores anteriores.</p></div>
     <div class="card"><h2>Fases del ciclo</h2><canvas id="phase"></canvas><div class="hint">Azul = apoyo, amarillo = vuelo, línea blanca = fase actual.</div></div>
+    <div class="card"><h2>Signo del encoder de cada pata</h2>
+      <div class="hint">Respecto de la pata 1, que es la del modelo. −1 = esa articulación lee al revés (al subir baja, o la coxa gira al revés). La maestra lo usa en la inversa, la marcha y las secuencias; aquí, para dibujar.</div>
+      <div class="tblw" style="margin-top:6px"><table><thead><tr><th>Posición</th><th>Coxa</th><th>Fémur</th><th>Tibia</th></tr></thead><tbody id="sgTb"></tbody></table></div>
+      <div class="row" style="margin-top:8px"><button class="primary" id="sgSend">Aplicar signos</button><span class="hint">Para conservarlos, usa Guardar en la maestra.</span></div></div>
     <div class="card"><h2>ID de cada posición</h2><div class="row" id="map"></div><div class="row" style="margin-top:8px"><button class="primary" id="mapSend">Aplicar mapa</button><span class="hint">Para conservarlo, usa Guardar en la maestra.</span></div></div>
+  </section>
+
+  <section data-p="sec" class="grid" hidden>
+    <div class="card"><h2>Poses clave del cuerpo</h2>
+      <div class="hint">Una por línea: <b>t x y altura alabeo cabeceo giro</b>. t = segundos para llegar desde la pose anterior; x adelante, y hacia el lado 1-2-3 y altura de J0 sobre el suelo en mm; ángulos en grados (alabeo + baja el lado 4-5-6, cabeceo + baja el frente, giro + antihorario). Los pies quedan fijos sobre el círculo de radio de la pestaña Marcha y el cuerpo va de una pose a otra con perfil de jerk mínimo. El primer tramo sale de la pose actual de cada pata.</div>
+      <textarea id="sK" rows="16" spellcheck="false" placeholder="3   0 0 57   0 0 0&#10;4   0 0 75   0 0 0"></textarea>
+      <div class="row"><button id="sDemo">Cargar demostración</button><button class="primary" id="sSend">Enviar y validar</button><button id="sSim">Previsualizar sin mover</button></div>
+      <p id="sRes" class="hint">Con radio 182 mm la altura va de unos 55 a 90 mm; alabeo ±7°, cabeceo ±8°, giro ±20°, adelante ±15 mm y de lado ±11 mm (a altura 75).</p></div>
+    <div style="display:grid; gap:12px; align-content:start">
+      <div class="card"><h2>Ejecutar en las patas</h2>
+        <div class="notice">Antes de ejecutar: el chasis apoyado y las patas en el aire; el cero puesto (fémur horizontal y tibia alineada) o la pose de arranque guardada; las ganancias cargadas en cada pata (<i>Guardar en la placa</i>); V_MOT encendida. <b>Esc</b> o PARO sueltan los motores (el fémur cae).</div>
+        <div class="row" style="margin-top:8px"><button id="sArm">Armar todas</button><button class="go" id="sRun">Ejecutar</button><button id="sStop">Detener</button><button id="sDis">Desarmar todas</button></div>
+        <div class="bar" style="margin-top:10px"><i id="sBar"></i></div>
+        <div class="big" style="margin-top:8px"><div><span class="hint">Estado</span><b id="sEst">—</b></div><div><span class="hint">Tiempo</span><b id="sT">—</b></div><div><span class="hint">Patas que siguen</span><b id="sN">—</b></div></div>
+        <div class="tblw" style="margin-top:8px"><table><thead><tr><th>ID</th><th>Error máx. coxa / fémur / tibia</th><th>RMS</th><th>Puntos</th></tr></thead><tbody id="sTb"><tr><td colspan="4" class="hint">El resumen del seguimiento aparece al terminar.</td></tr></tbody></table></div></div>
+      <div class="card"><h2 id="sHT">Seguimiento</h2><canvas id="shist"></canvas><div class="hint">Medido (línea llena) y consigna (discontinua) de la pata elegida en la pestaña Robot, últimos 20 s. Coxa azul, fémur violeta, tibia verde.</div></div>
+    </div>
   </section>
 
   <section data-p="diag" class="card" hidden>
     <div class="row"><button id="scan">Escanear bus</button><button data-c="s">Estado CAN</button><button id="csv">Descargar CSV</button></div>
     <div class="tblw" style="margin-top:8px"><table><thead><tr><th>ID</th><th>Posición</th><th>Estado</th><th>MAC</th><th>Último dato</th><th>Lecturas/s</th></tr></thead><tbody id="tb"></tbody></table></div>
   </section>
-  <section data-p="diag" class="card" hidden><h2>Consola</h2><div id="log"></div></section>
+  <section data-p="diag" class="card" hidden><h2>Consola</h2><div id="log"></div>
+    <div class="row" style="margin-top:8px"><input id="cmd" style="flex:1; min-width:200px" placeholder="Comando para la maestra, p. ej. p3 e  ·  p3 cero todo  ·  h (ayuda)" autocomplete="off"><button id="cmdSend">Enviar</button></div></section>
 </main>
 <script>
 "use strict";
@@ -95,6 +119,9 @@ const POS = ["Delantera derecha", "Media derecha", "Trasera derecha", "Trasera i
 const BX = [61.51, 5, -61.51, -61.51, 5, 61.51], BY = [46.66, 62.94, 46.66, -46.66, -62.94, -46.66];
 const DIR = [45, 90, 135, -135, -90, -45].map((d) => d * Math.PI / 180);
 const G = { L1: 50, h1: 6.05, L2: 60, L3: 104.4199, g: 0.355623, s: [1, -1, 1] };
+/* Signo del encoder de cada posición respecto de la pata 1 (comun/robot.c). La maestra
+ * manda los vigentes en la línea SIGNOS; estos son los medidos el 27-nov. */
+let SG = [[1, 1, 1], [-1, 1, -1], [1, -1, -1], [1, -1, -1], [1, 1, -1], [1, -1, 1]];
 /* Desfases y fracción de apoyo: los mismos de comun/robot.c. */
 const GAIT = { ondulada: { d: [2/6, 1/6, 0, 3/6, 4/6, 5/6], a: .84 }, ripple: { d: [4/6, 2/6, 0, 3/6, 5/6, 1/6], a: .68 }, tripode: { d: [0, .5, 0, .5, 0, .5], a: .54 } };
 const COL = ["#57c7ff", "#b98cff", "#4fd18b"], JN = ["Coxa", "Fémur", "Tibia"];
@@ -102,12 +129,14 @@ const css = { text: "#e6edf5", muted: "#8b98a8", line: "#2a3542", ok: "#4fd18b",
 const nuevo = () => ({ q: null, flags: 0, t: -1e9, n: 0, hz: 0, scan: "", mac: "" });
 let port, reader, writer, connected = false, chain = Promise.resolve(), bus = "?", sel = 0, cfg = null, sim = null;
 let legs = Array.from({ length: 7 }, nuevo), simp = Array(N).fill(null), hist = Array.from({ length: N }, () => []), rec = [], map = [1, 2, 3, 4, 5, 6];
+/* Secuencia: estado que informa la maestra (SEC,...) y la lista que devuelve (SECK). */
+let seq = { e: "—", t: 0, dur: 0, n: 0 }, seqK = [], pedirLista = false, enviando = false;
 const fresco = (l) => performance.now() - l.t < 1000;
 const real = (i) => legs[map[i]];
 
 /* Puntos J0, J1, J2, pie en el marco del cuerpo. */
 function puntos(i, q) {
-  const t = q.map((v, k) => v * G.s[k]), ph = t[1] - t[2] - G.g, a = DIR[i] + t[0];
+  const t = q.map((v, k) => v * SG[i][k] * G.s[k]), ph = t[1] - t[2] - G.g, a = DIR[i] + t[0];
   const r2 = G.L1 + G.L2 * Math.cos(t[1]), z2 = G.h1 + G.L2 * Math.sin(t[1]);
   return [[0, 0], [G.L1, G.h1], [r2, z2], [r2 + G.L3 * Math.cos(ph), z2 + G.L3 * Math.sin(ph)]].map(([r, z]) => ({ x: BX[i] + r * Math.cos(a), y: BY[i] + r * Math.sin(a), z, r }));
 }
@@ -115,10 +144,29 @@ function puntos(i, q) {
 /* ---------- tarjetas ---------- */
 POS.forEach((n, i) => {
   const d = document.createElement("div"); d.className = "card leg"; d.id = "L" + i; d.onclick = () => { sel = i; };
-  d.innerHTML = `<div class="row"><b>${n}</b><span class="hint" id="id${i}"></span><span class="chip" id="st${i}" style="margin-left:auto">—</span></div><div class="bar"><i id="b${i}"></i></div><div class="hint" id="a${i}">—</div><div class="kv" id="kv${i}"></div>`;
+  d.innerHTML = `<div class="row"><b>${n}</b><span class="hint" id="id${i}"></span><span class="chip" id="st${i}" style="margin-left:auto">—</span></div><div class="bar"><i id="b${i}"></i></div><div class="hint" id="a${i}">—</div><div class="kv" id="kv${i}"></div><div class="row" style="margin-top:6px"><button id="z${i}" title="El encoder de las 3 articulaciones vale 0 en la pose actual (pata desarmada)">Cero aquí</button><span class="hint" id="zr${i}"></span></div>`;
   $("legs").appendChild(d);
+  /* Dos pulsaciones (sin confirm(): Chrome lo bloquea en algunos perfiles y en file://). */
+  let armadoZ = 0;
+  const zr = (t, c) => { $("zr" + i).textContent = t; $("zr" + i).style.color = c || ""; };
+  $("z" + i).onclick = (e) => {
+    e.stopPropagation(); sel = i;
+    const id = map[i], l = legs[id], b = $("z" + i);
+    if (l.flags & 64) { zr("Está armada: desármala antes.", css.err); return; }
+    if (!armadoZ || performance.now() - armadoZ > 6000) {
+      armadoZ = performance.now(); b.textContent = "Confirmar cero"; b.classList.add("go");
+      zr("Sostén: coxa centrada, fémur horizontal, tibia recta alineada. Pulsa otra vez.", css.warn);
+      setTimeout(() => { if (performance.now() - armadoZ >= 5900) { b.textContent = "Cero aquí"; b.classList.remove("go"); if ($("zr" + i).textContent.startsWith("Sostén")) zr(""); } }, 6000);
+      return;
+    }
+    armadoZ = 0; b.textContent = "Cero aquí"; b.classList.remove("go");
+    zr("enviado…"); send(`p${id} cero todo`);
+  };
   const l = document.createElement("label"); l.textContent = n; l.innerHTML += `<select id="mp${i}">${[1,2,3,4,5,6].map((k) => `<option>${k}</option>`).join("")}</select>`; $("map").appendChild(l); $("mp" + i).value = i + 1;
 });
+$("sgTb").innerHTML = POS.map((n, i) => `<tr><td>${i + 1} · ${n}</td>${[0, 1, 2].map((k) => `<td><select id="sg${i}_${k}"><option value="1">+1</option><option value="-1">−1</option></select></td>`).join("")}</tr>`).join("");
+const pintaSG = () => SG.forEach((r, i) => r.forEach((v, k) => { const e = $(`sg${i}_${k}`); if (document.activeElement !== e) e.value = String(v); }));
+pintaSG();
 for (const b of document.querySelectorAll("#tabs button")) b.onclick = () => {
   document.querySelectorAll("#tabs button").forEach((x) => x.classList.toggle("on", x === b));
   document.querySelectorAll("[data-p]").forEach((s) => { s.hidden = s.dataset.p !== b.dataset.t; });
@@ -146,11 +194,14 @@ async function cerrar() {
   try { if (writer) writer.releaseLock(); } catch (e) {}
   writer = null;
   try { if (port) await port.close(); } catch (e) {}
-  port = reader = null; bus = "?"; legs = legs.map(nuevo); sim = null; simp.fill(null);
+  port = reader = null; bus = "?"; legs = legs.map(nuevo); sim = null; simp.fill(null); seq = { e: "—", t: 0, dur: 0, n: 0 };
 }
-async function disconnect() { await send("sim 0"); await send("v 0"); await cerrar(); }
-/* Solo lectura: bus en NORMAL, estado continuo, escaneo y configuración. */
-async function init() { for (const c of ["v 1", "n", "escanear", "robot"]) await send(c); }
+async function disconnect() { await send("sec 0"); await send("sim 0"); await send("v 0"); await cerrar(); }
+/* Solo lectura: bus en NORMAL, estado continuo, escaneo, configuración y lista de poses. */
+async function init() { pedirLista = true; for (const c of ["v 1", "n", "escanear", "robot", "sec"]) await send(c); }
+/* La maestra lee pocos caracteres por vuelta: varias líneas seguidas van con pausa. */
+const pausa = (ms) => new Promise((r) => setTimeout(r, ms));
+async function sendSlow(lines) { for (const l of lines) { await send(l); await pausa(80); } }
 async function leer() {
   const dec = new TextDecoder(); let buf = "";
   while (connected && port && port.readable) {
@@ -179,9 +230,11 @@ function linea(s) {
     }
     return;
   }
+  if (f[0] === "SEC" || f[0] === "SECK" || f[0] === "SECR") { if (lineaSec(f, s)) return; }
   if (f[0] === "SIMP") { simp[+f[1] - 1] = { apoyo: f[2] === "1", av: +f[3], q: [f[4], f[5], f[6]].map((v) => v / 1000), p: [f[7], f[8], f[9]].map((v) => v / 10) }; return; }
   if (f[0] === "SIM" && ["PARADA", "CORRE", "PAUSA"].includes(f[1])) { sim = { e: f[1], f: +f[2], x: +f[3], y: +f[4], r: +f[5], m: +f[6] }; return; }
   let c = "";
+  if (f[0] === "SIGNOS" && f.length === 19) { SG = [0, 1, 2, 3, 4, 5].map((i) => f.slice(1 + i * 3, 4 + i * 3).map(Number)); pintaSG(); return; }
   if (f[0] === "ROB") {
     cfg = { marcha: f[1], radio: +f[2], altura: +f[3], x: +f[4], y: +f[5], g: +f[6], e: +f[7], ciclo: +f[8] };
     const m = f.slice(9, 15).map(Number); if (m.join() !== map.join()) hist = hist.map(() => []); map = m;
@@ -189,6 +242,10 @@ function linea(s) {
   } else if (f[0] === "SIM" && f[1] === "RECHAZADA") { const t = `Rechazada: ${f[2].replaceAll("_", " ")}${+f[3] ? " en " + POS[f[3] - 1].toLowerCase() : ""}, fase ${Math.round(f[4] * 100)} %.`; $("mRes").textContent = t; $("mRes").style.color = css.err; c = "l-err"; }
   else if (f[0] === "SIM" && f[1] === "VALIDA") { $("mRes").textContent = `Ciclo válido. Margen mínimo ${f[2]} mm, velocidad articular ${f[3]} rad/s, separación entre patas ${f[4]} mm.`; $("mRes").style.color = css.ok; }
   else if (f[0] === "CI") $("ciOut").innerHTML = f[1] === "OK" ? JN.map((n, k) => `<div><span class="hint">${n}</span><b>${(+f[k + 2]).toFixed(3)} rad</b></div>`).join("") : f[1] === "AUTOTEST" ? `<div><span class="hint">Autoprueba</span><b>${f[2]}</b><span class="hint">${f.slice(3).join(" · ")}</span></div>` : `<div><b>No se puede</b><span class="hint">${f[1].replace("_", " ")}</span></div>`;
+  else if (s.startsWith("CERO,pata=") || (s.includes("RECHAZADA") && /pata \d/.test(s)) || /^FALLA,(la pata \d|pata=\d)/.test(s)) {
+    const id = +(s.match(/pata[= ](\d)/) || [])[1], i = map.indexOf(id);
+    if (i >= 0 && $("zr" + i).textContent === "enviado…") { const okz = s.startsWith("CERO") && s.includes("ACEPTADO"); $("zr" + i).textContent = okz ? "cero puesto ✓" : s.replace(/^.*RECHAZADA:\s*/, "rechazado: ").replace(/^FALLA,/, ""); $("zr" + i).style.color = okz ? css.ok : css.err; }
+  }
   else if (f[0] === "SCAN" && legs[+f[1]]) { legs[+f[1]].scan = f[2]; legs[+f[1]].mac = f[2] === "OK" ? f[3] : ""; }
   else if (f[0] === "MODO") bus = f[1];
   else if (f[0] === "NVS" || s.startsWith("ERROR,NVS")) { const t = { GUARDADA: "Guardado en la maestra.", CARGADA: "Configuración guardada cargada.", VACIA: "No hay configuración guardada.", IGNORADA: "Lo guardado no es válido: uso los valores iniciales." }[f[1]] || s; $("mRes").textContent = t; $("mRes").style.color = /GUARDADA|CARGADA/.test(f[1]) ? css.ok : css.warn; }
@@ -196,6 +253,54 @@ function linea(s) {
   else if (/^\s*>>|^STREAM/.test(s)) return;
   if (/^(FALLA|ERROR)/.test(s)) c = "l-err"; else if (s.startsWith("AVISO")) c = "l-warn";
   log(s, c);
+}
+
+/* Líneas de la secuencia. Devuelve true si no hay que llevarla a la consola. */
+const MOT = { inalcanzable: "un pie queda fuera de alcance", limite_coxa: "la coxa pasa su límite", limite_femur: "el fémur pasa su límite", limite_tibia: "la tibia pasa su límite (0.7 rad)", inestable: "el centro cae fuera de los apoyos", parametros: "una pose tiene valores fuera de rango (altura 20–160 mm, x/y ±60 mm, ángulos ±20°, t ≥ 0.2 s)", choque_entre_patas: "dos patas vecinas se acercan a menos de 25 mm", velocidad: "una articulación pasa de 1 rad/s: alarga ese tramo", sin_poses: "no hay poses", ninguna_pata_armada: "no hay patas armadas (Armar todas)", sin_respuesta: "una pata dejó de responder", pata_desarmada: "una pata se desarmó (PARO, latido o falla)", rechazada: "una pata rechazó un punto (mira la consola)", no_sigue_la_trayectoria: "una articulación quedó a más de 0.3 rad de la consigna durante 1 s" };
+function resSec(t, c) { $("sRes").textContent = t; $("sRes").style.color = c || ""; }
+function lineaSec(f, s) {
+  if (f[0] === "SECK") { seqK.push(f.slice(2, 9).map(Number)); return true; }
+  if (f[0] === "SECR") {
+    if (!$("sTb").dataset.ok) { $("sTb").innerHTML = ""; $("sTb").dataset.ok = "1"; }
+    const v = f.slice(2, 8).map(Number);
+    $("sTb").insertAdjacentHTML("beforeend", `<tr><td>${f[1]}</td><td>${v.slice(0, 3).map((x) => (x / 1000).toFixed(3)).join(" / ")} rad</td><td>${v.slice(3).map((x) => (x / 1000).toFixed(3)).join(" / ")}</td><td>${f[8]}</td></tr>`);
+    log(s); return true;
+  }
+  const k = f[1];
+  if (k === "LISTA") {
+    if (pedirLista && !enviando) $("sK").value = seqK.map((r) => [r[0], r[1], r[2], r[3], r[4], r[5], r[6]].map((x) => +x.toFixed(2)).join("  ")).join("\n");
+    pedirLista = false; seqK = []; return true;
+  }
+  if (k === "CORRE" || k === "SIM") {
+    if (seq.e !== k) { $("sTb").innerHTML = '<tr><td colspan="4" class="hint">En marcha…</td></tr>'; delete $("sTb").dataset.ok; }
+    seq = { e: k, t: +f[2], dur: +f[3], n: +f[4] }; return true;
+  }
+  if (k === "VALIDA") { resSec(`Válida. Dura ${f[2]} s (tramo inicial desde la pose actual ${f[6]} s); velocidad articular máx. ${f[3]} rad/s; separación mín. entre patas ${f[4]} mm; margen de estabilidad ${f[5]} mm.` + (+f[7] > 0.001 ? ` Ojo: una articulación estaba ${f[7]} rad fuera del rango del CAN.` : ""), css.ok); }
+  else if (k === "RECHAZADA") { const m = MOT[f[2]] || f[2].replaceAll("_", " "); resSec(`Rechazada: ${m}${+f[3] ? ` (pata ${f[3]})` : ""}${+f[4] ? ` en t = ${f[4]} s` : ""}.`, css.err); }
+  else if (k === "FIN") { seq.e = "FIN"; seq.t = seq.dur; resSec("Secuencia terminada. Las patas siguen armadas y sostienen la última pose.", css.ok); }
+  else if (k === "ABORTADA") { seq.e = "ABORTADA"; resSec(`Abortada: ${MOT[f[2]] || f[2]}${+f[3] ? ` (pata ${f[3]})` : ""}, t = ${f[4]} s. Las patas sostienen el último punto.`, css.err); }
+  else if (k === "DETENIDA") { if (seq.e === "CORRE" || seq.e === "SIM") seq.e = "DETENIDA"; }
+  return false;
+}
+/* Texto -> poses: t x y altura alabeo cabeceo giro. */
+function leerPoses() {
+  const P = [];
+  for (const [n, l] of $("sK").value.split("\n").entries()) {
+    const t = l.replace(/#.*/, "").trim(); if (!t) continue;
+    const v = t.split(/[\s,;]+/).map(Number);
+    if (v.length !== 7 || v.some((x) => !isFinite(x))) { resSec(`Línea ${n + 1}: hacen falta 7 números (t x y altura alabeo cabeceo giro).`, css.err); return null; }
+    P.push(v);
+  }
+  if (!P.length) { resSec("No hay poses.", css.err); return null; }
+  if (P.length > 24) { resSec("Máximo 24 poses.", css.err); return null; }
+  return P;
+}
+async function enviarPoses(luego) {
+  const P = leerPoses(); if (!P) return false;
+  enviando = true; resSec("Enviando…");
+  try { await sendSlow(["sec borrar", ...P.map((v) => "sec k " + v.join(" ")), ...(luego ? [luego] : [])]); }
+  finally { await pausa(300); enviando = false; }
+  return true;
 }
 
 /* ---------- dibujo ---------- */
@@ -234,8 +339,8 @@ function vistaLado() {
   if (s) poli(g, puntos(sel, s.q).map((p) => [X(p), Y(p)]), s.apoyo ? css.acc : css.warn, 2, [5, 4]);
   if (l.q && fresco(l)) poli(g, puntos(sel, l.q).map((p) => [X(p), Y(p)]), css.ok, 4);
 }
-function vistaHist() {
-  const L = lienzo("hist"); if (!L) return; const { g, W, H } = L, now = performance.now() / 1000, h = hist[sel]; let m = .5;
+function vistaHist(id = "hist") {
+  const L = lienzo(id); if (!L) return; const { g, W, H } = L, now = performance.now() / 1000, h = hist[sel]; let m = .5;
   for (const p of h) for (const v of [...p.q, ...(p.s || [])]) m = Math.max(m, Math.abs(v)); m *= 1.1;
   const X = (t) => 40 + (W - 48) * (1 - (now - t) / 20), Y = (v) => H / 2 - v / m * (H / 2 - 14);
   g.fillStyle = css.muted; g.textAlign = "left"; for (const v of [-m, 0, m].map((x) => x * .9)) { poli(g, [[40, Y(v)], [W, Y(v)]], css.line, 1); g.fillText(v.toFixed(1), 6, Y(v) + 4); }
@@ -255,7 +360,13 @@ function pinta() {
   chip("cConn", connected ? "Maestra conectada" : "Desconectada", connected ? "ok" : ""); chip("cBus", "Bus: " + bus, bus === "NORMAL" ? "ok" : connected ? "warn" : "");
   chip("cLegs", `Patas: ${nr}/6`, nr === 6 ? "ok" : connected ? "warn" : ""); chip("cSim", "Simulación: " + (sim ? { PARADA: "parada", CORRE: "en marcha", PAUSA: "en pausa" }[sim.e] : "—"), sim && sim.e === "CORRE" ? "ok" : "");
   $("conn").textContent = connected ? "Desconectar" : "Conectar maestra";
-  document.querySelectorAll("[data-c],#scan,#ci,#mSend,#mapSend,#paro").forEach((b) => { b.disabled = !connected; }); $("csv").disabled = !rec.length;
+  document.querySelectorAll("[data-c],#scan,#ci,#mSend,#mapSend,#paro,#cmd,#cmdSend,[id^=z],#sgSend,#sDemo,#sSend,#sSim,#sArm,#sRun,#sStop,#sDis").forEach((b) => { b.disabled = !connected; }); $("csv").disabled = !rec.length;
+  const corre = seq.e === "CORRE" || seq.e === "SIM";
+  ["sDemo", "sSend", "sSim", "sArm", "sRun"].forEach((id) => { if (corre || enviando) $(id).disabled = true; });
+  $("sEst").textContent = { "—": "—", CORRE: "en marcha", SIM: "previsualizando", FIN: "terminada", ABORTADA: "abortada", DETENIDA: "detenida" }[seq.e] || seq.e;
+  $("sEst").style.color = seq.e === "ABORTADA" ? css.err : seq.e === "CORRE" ? css.warn : "";
+  $("sT").textContent = seq.dur ? `${seq.t.toFixed(1)} / ${seq.dur.toFixed(1)} s` : "—"; $("sN").textContent = seq.e === "SIM" ? "ninguna (sin mover)" : seq.dur ? String(seq.n) : "—";
+  $("sBar").style.width = (seq.dur ? Math.min(100, 100 * seq.t / seq.dur) : 0) + "%"; $("sHT").textContent = "Seguimiento · " + POS[sel] + " · ID " + map[sel];
   const u = (v, d, s) => v.toFixed(d) + s;
   $("vX").textContent = sim ? u(sim.x, 0, " mm") : "—"; $("vY").textContent = sim ? u(sim.y, 0, " mm") : "—"; $("vR").textContent = sim ? u(sim.r, 1, "°") : "—"; $("vF").textContent = sim ? u(sim.f * 100, 0, " %") : "—";
   $("vM").textContent = sim ? u(sim.m, 0, " mm") : "—"; $("vM").style.color = sim && sim.m < 20 ? css.err : "";
@@ -269,17 +380,49 @@ function pinta() {
   }
   $("legT").textContent = `${POS[sel]} · ID ${map[sel]}`;
   $("tb").innerHTML = [1, 2, 3, 4, 5, 6].map((p) => { const i = map.indexOf(p), l = legs[p], e = estado(i); return `<tr><td>${p}</td><td>${POS[i]}</td><td>${e[0]}</td><td>${l.mac || "—"}</td><td>${l.t > 0 ? ((performance.now() - l.t) / 1000).toFixed(1) + " s" : "—"}</td><td>${l.hz.toFixed(0)}</td></tr>`; }).join("");
-  vistaTop(); vistaLado(); vistaHist(); vistaFase();
+  vistaTop(); vistaLado(); vistaHist(); vistaHist("shist"); vistaFase();
 }
 
 /* ---------- controles ---------- */
 $("conn").onclick = connect;
 const paro = () => { send("k"); send("sim 0"); };
+$("sDemo").onclick = () => { pedirLista = true; send("sec demo"); };
+$("sSend").onclick = () => enviarPoses("sec validar");
+$("sSim").onclick = () => enviarPoses("sec sim");
+$("sArm").onclick = () => send("armar todas");
+$("sStop").onclick = () => send("sec 0");
+$("sDis").onclick = () => { if (confirm("Desarmar todas: las articulaciones quedan sueltas y el fémur cae. ¿Seguir?")) send("d todas"); };
+$("sRun").onclick = () => {
+  const n = legs.slice(1).filter((l) => fresco(l) && l.flags & 64).length;
+  if (!n) { resSec("No hay patas armadas: pulsa Armar todas (con V_MOT encendida).", css.err); return; }
+  if (!confirm(`Ejecutar la secuencia en ${n} pata(s) armada(s).\n\n• Chasis apoyado y patas en el aire\n• Cero o pose de arranque correctos\n• Ganancias cargadas en cada pata\n\nEsc o PARO sueltan los motores. ¿Ejecutar?`)) return;
+  enviarPoses("sec 1");
+};
 $("paro").onclick = paro;
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && connected) { e.preventDefault(); paro(); } });
 $("scan").onclick = () => send("escanear");
+/* Varias órdenes en una línea: se separan por ';' o donde empieza otra "pN" (p. ej. "p1 a p1 f -0.2").
+ * La maestra solo entiende una orden por línea, así que se mandan de a una con pausa. */
+function partirOrdenes(v) {
+  const L = [];
+  for (const parte of v.split(/[;\n]+/)) {
+    let cur = [];
+    for (const t of parte.trim().split(/\s+/).filter(Boolean)) {
+      if (/^p[1-6]$/i.test(t) && cur.length) { L.push(cur.join(" ")); cur = []; }
+      cur.push(t);
+    }
+    if (cur.length) L.push(cur.join(" "));
+  }
+  return L;
+}
+const cmd = () => { const L = partirOrdenes($("cmd").value); if (L.length) { $("cmd").value = ""; L.length > 1 ? sendSlow(L) : send(L[0]); } };
+$("cmdSend").onclick = cmd; $("cmd").onkeydown = (e) => { if (e.key === "Enter") cmd(); };
 $("ci").onclick = () => send(`ci ${+$("ix").value} ${+$("iy").value} ${+$("iz").value}`);
 $("mSend").onclick = () => send("config " + ["mR", "mA", "mX", "mY", "mG", "mE", "mC"].map((id) => +$(id).value).join(" ") + " " + $("mTipo").value);
+$("sgSend").onclick = () => {
+  const L = []; for (let i = 0; i < N; i++) { const r = [0, 1, 2].map((k) => +$(`sg${i}_${k}`).value); if (r.join() !== SG[i].join()) L.push(`signos ${i + 1} ${r.join(" ")}`); }
+  if (!L.length) { log("Los signos no cambiaron."); return; } sendSlow(L);
+};
 $("mapSend").onclick = () => { const m = POS.map((_, i) => +$("mp" + i).value); if (new Set(m).size < 6) { alert("Hay un ID repetido en el mapa."); return; } send("mapa " + m.join(" ")); };
 $("csv").onclick = () => {
   const b = new Blob(["t_s,id,posicion,coxa,femur,tibia,flags,sim_coxa,sim_femur,sim_tibia\n" + rec.map((r) => r.join(",")).join("\n")], { type: "text/csv" }), a = document.createElement("a");

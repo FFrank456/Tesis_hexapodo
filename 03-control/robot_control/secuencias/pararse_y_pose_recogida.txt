@@ -1,0 +1,36 @@
+# Tu secuencia de pararse + al final la pose del gemelo (fémur arriba, tibia vertical bajo la coxa).
+# Final: pie en (89, 0, -71): fémur -0,57 rad, tibia 1,98 rad (requiere el firmware con tibia ±2,0 del 29-nov).
+# Para no pasar del límite en el camino, primero baja a (150, 0, -75) y luego se recoge. Validada: 45 s.
+# Ojo: la pata 4 tiene otros tiempos (5/4/5/4/10) y termina 6 s después que las demás.
+1  4    216 0  -23  P
+1  3    205 0    6  P
+1  4    162 0    0  P
+1  3    155 0   -3  P
+1  8    155 0  -20  P
+1  6    150 0  -75  P
+1  8     89 0  -71  P
+1  3     89 0  -71  P
+2  4    216 0  -23  P
+2  3    205 0    6  P
+2  4    162 0    0  P
+2  3    155 0   -3  P
+2  8    155 0  -20  P
+2  6    150 0  -75  P
+2  8     89 0  -71  P
+2  3     89 0  -71  P
+3  4    216 0  -23  P
+3  3    205 0    6  P
+3  4    162 0    0  P
+3  3    155 0   -3  P
+3  8    155 0  -20  P
+3  6    150 0  -75  P
+3  8     89 0  -71  P
+3  3     89 0  -71  P
+4  5    216 0  -23  P
+4  4    205 0    6  P
+4  5    162 0    0  P
+4  4    155 0   -3  P
+4  10   155 0  -20  P
+4  6    150 0  -75  P
+4  8     89 0  -71  P
+4  3     89 0  -71  P

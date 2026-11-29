@@ -13,6 +13,7 @@
  * se pulse 'n'. Asi una placa con un problema no tumba el bus de la otra.
  */
 #include "prueba_can.h"
+#include "robot_mov.h"
 #include "robot_sim.h"
 
 #include <ctype.h>
@@ -79,6 +80,7 @@ static int64_t s_recup_t, s_recup_espera = RECUP_MIN_US, s_ultimo_bus_off, s_ult
 static uint32_t s_recup_n, s_recup_dom;
 static bool s_recup_aviso;
 static bool s_stream;   /* 'v 1': linea EST cada 100 ms para la interfaz web */
+static bool s_eco = true;   /* 'eco 0': no repetir lo que llega (robot_control manda 300 lineas/s) */
 static int64_t s_ultimo_latido;
 typedef struct {
     bool armada;       /* la maestra la armo: le manda latido */
@@ -197,10 +199,12 @@ static void ayuda(void)
         puts("  c 0.2        coxa a 0.2 rad       ft 0.3 -0.2   femur y tibia a la vez");
         puts("  e            estado: posiciones, nFAULT, armada");
         puts("  v 1 / v 0    linea EST cada 100 ms (la usa la interfaz web)");
+        puts("  armar todas  armar las patas que responden");
         puts("  d            desarmar (suelta las articulaciones);  'd todas' = las 6");
         puts("  cero f|t|c|todo   el encoder vale 0 en la pose actual (desarmada)");
         puts("  Rangos: coxa -0.5..1.5, femur -1..1, tibia -1..0.7 rad (respecto del cero)");
         robot_ayuda();
+        robot_mov_ayuda();
     } else {
         puts("  p  envia una trama 0x20x con un contador hacia la maestra");
     }
@@ -515,6 +519,7 @@ static void ping(void)
 
 static void paro(void)
 {
+    if (s_cfg->es_maestra) robot_mov_parar("PARO");
     for (int p = 1; p <= LEG_CAN_MAX_LEGS; p++) { s_patas[p].armada = false; s_patas[p].pendientes = 0; }
     /* Un PARO nunca se queda sin enviar por estar en ESCUCHA. */
     if (s_modo != TWAI_MODE_NORMAL) { puts("AVISO,paso a NORMAL para poder enviar el PARO"); iniciar(TWAI_MODE_NORMAL); }
@@ -729,9 +734,27 @@ static void desarmar(void)
         printf("DESARMAR,pata=%d -> %s (articulaciones sueltas)\n", s_sel, nombre_respuesta(r.data[0]));
 }
 
+/* Arma las patas que respondieron (escaneo o latido) y no estan armadas. */
+static void armar_todas(void)
+{
+    uint8_t previa = s_sel;
+    int n = 0;
+    for (int p = 1; p <= LEG_CAN_MAX_LEGS; p++) {
+        if (s_patas[p].armada) { n++; continue; }
+        if (!s_patas[p].vista) continue;
+        s_sel = (uint8_t)p;
+        armar();
+        if (s_patas[p].armada) n++;
+    }
+    s_sel = previa;
+    printf("ARMADAS,%d\n", n);
+    if (!n) puts("AVISO,ninguna pata armada: escanea primero ('escanear') y revisa que respondan");
+}
+
 static void desarmar_todas(void)
 {
     uint8_t previa = s_sel;
+    if (s_cfg->es_maestra) robot_mov_parar("desarmar");
     for (int p = 1; p <= LEG_CAN_MAX_LEGS; p++)
         if (s_patas[p].armada || s_patas[p].vista) { s_sel = (uint8_t)p; desarmar(); }
     s_sel = previa;
@@ -755,6 +778,10 @@ static void ir_a(uint8_t mask, const float rad[3])
     puts(" rad");
     if (q->duplicada) {
         printf("FALLA,hay dos placas con el ID %d: no la muevo\n", s_sel);
+        return;
+    }
+    if (robot_mov_activa()) {
+        puts("AVISO,hay una secuencia en marcha: detenla con 'sec 0' antes de mover a mano");
         return;
     }
     twai_message_t r;
@@ -855,6 +882,67 @@ static void latido(void)
     }
 }
 
+/* ---------- maestra: servicios para robot_mov.c ---------- */
+
+bool maestra_bus_normal(void) { return s_instalado && s_modo == TWAI_MODE_NORMAL; }
+
+/* Para calculos largos (validar una secuencia): sin esto las patas armadas pasan 0,5 s
+ * sin ordenes y se sueltan. latido() solo transmite si pasaron 100 ms. */
+void maestra_latido(void) { if (s_cfg && s_cfg->es_maestra) latido(); }
+
+bool maestra_armada(int id)
+{
+    return id >= 1 && id <= LEG_CAN_MAX_LEGS && s_patas[id].armada && !s_patas[id].duplicada;
+}
+
+bool maestra_leer(int id, float q[3])
+{
+    if (id < 1 || id > LEG_CAN_MAX_LEGS || !maestra_bus_normal() || !leer_estado(id)) return false;
+    for (int i = 0; i < 3; i++) q[i] = s_patas[id].pos_mrad[i] / 1000.0f;
+    return true;
+}
+
+const char *maestra_motivo(uint8_t motivo) { return nombre_motivo(motivo); }
+
+int maestra_seguir(int id, const float q[3], uint8_t ms, float med[3], uint8_t *motivo)
+{
+    uint8_t d[LEG_CAN_FOLLOW_DLC] = {LEG_CAN_CMD_FOLLOW};
+    pata_t *p = &s_patas[id];
+    if (id < 1 || id > LEG_CAN_MAX_LEGS || !maestra_bus_normal()) return -1;
+    for (int i = 0; i < 3; i++) {
+        long v = lroundf(q[i] * (float)LEG_CAN_FOLLOW_SCALE);
+        if (v > 32767) v = 32767;
+        if (v < -32768) v = -32768;
+        d[1 + 2*i] = (uint8_t)(v & 0xFF);
+        d[2 + 2*i] = (uint8_t)(((uint16_t)(int16_t)v) >> 8);
+    }
+    d[7] = ms;
+    vaciar_rx();
+    if (enviar(ID_ORDEN(id), d, sizeof d, false) != TX_OK) return -1;
+    twai_message_t r;
+    int64_t t1;
+    if (!esperar_trama(id, &r, &t1)) return -1;
+    p->vista = true;
+    p->fallos = 0;
+    if (r.data[0] == LEG_CAN_STATUS && r.data_length_code == LEG_CAN_STATUS_DLC) {
+        p->flags = r.data[1];
+        for (int i = 0; i < 3; i++) {
+            p->pos_mrad[i] = (int16_t)(r.data[2 + 2*i] | (r.data[3 + 2*i] << 8));
+            med[i] = p->pos_mrad[i] / 1000.0f;
+        }
+        if (!(p->flags & LEG_CAN_STATUS_ARMED_BIT)) { p->armada = false; return 2; }
+        return 0;
+    }
+    if (r.data[0] == LEG_CAN_DISARMED) { p->armada = false; return 2; }
+    if (r.data[0] == LEG_CAN_REJECTED) {
+        *motivo = r.data_length_code >= 2 ? r.data[1] : 0;
+        if (*motivo == LEG_CAN_REASON_CONTROL) p->armada = false;   /* la pata se desarmo sola */
+        return 1;
+    }
+    *motivo = LEG_CAN_REASON_FORMAT;   /* firmware de la pata sin SEGUIR */
+    return 1;
+}
+
 static void enviar_contador(void)
 {
     if (!requiere_normal()) return;
@@ -920,18 +1008,68 @@ static bool leer_rad(const char *s, float *v)
     return fin != s && *fin == '\0' && isfinite(*v);
 }
 
+/* "s id c f t ms" (SEGUIR) y "q id c f t" (IR_A de las tres): los usa robot_control.html,
+ * que calcula la cinematica y las secuencias en la PC. Los angulos ya vienen en el
+ * encoder de cada pata. SEGUIR solo imprime si falla, para no saturar la consola: la
+ * posicion llega por las lineas EST del latido (v 1). */
+static void orden_directa(char tipo, char *tid)
+{
+    char *fin = NULL;
+    long id = strtol(tid, &fin, 10);
+    float q[3], ms = 0;
+    bool ok = fin != tid && *fin == '\0' && id >= 1 && id <= LEG_CAN_MAX_LEGS;
+    for (int i = 0; ok && i < 3; i++) ok = leer_rad(strtok(NULL, " ,"), &q[i]);
+    if (ok && tipo == 's') ok = leer_rad(strtok(NULL, " ,"), &ms) && ms >= 0 && ms <= 255;
+    if (!ok || strtok(NULL, " ,")) {
+        printf("AVISO,uso: %s\n", tipo == 's' ? "s <pata> <coxa> <femur> <tibia> <ms 0..255>" : "q <pata> <coxa> <femur> <tibia>");
+        return;
+    }
+    if (!maestra_bus_normal()) { puts("SG,ERR,0,bus_no_normal"); return; }
+    if (tipo == 'q') {
+        uint8_t previa = s_sel;
+        s_sel = (uint8_t)id;
+        ir_a(LEG_CAN_AXIS_MASK, q);
+        s_sel = previa;
+        return;
+    }
+    if (s_patas[id].duplicada) { printf("SG,ERR,%ld,id_repetido\n", id); return; }
+    float med[3];
+    uint8_t motivo = 0;
+    int r = maestra_seguir((int)id, q, (uint8_t)ms, med, &motivo);
+    if (r == 0) return;
+    if (r < 0) printf("SG,ERR,%ld,sin_respuesta\n", id);
+    else if (r == 2) printf("SG,ERR,%ld,desarmada\n", id);
+    else printf("SG,ERR,%ld,rechazada,%u,%s\n", id, motivo, nombre_motivo(motivo));
+}
+
 static void procesar_linea(char *l)
 {
     for (char *p = l; *p; p++) *p = (char)tolower((unsigned char)*p);
-    printf(">> %s\n", l);
+    if (s_eco) printf(">> %s\n", l);
     char *w = strtok(l, " ,");
     if (!w) return;
+    /* Para la pagina robot_control (28-nov), sin eco ni pata elegida:
+     *   s <id> <c> <f> <t> <ms>   un punto SEGUIR (rad, encoder de esa pata); solo responde si falla
+     *   q <id> <c> <f> <t>        IR_A de las tres articulaciones
+     *   eco 0|1                   sin eco, la consola no repite lo que llega */
+    if (s_cfg->es_maestra && (!strcmp(w, "s") || !strcmp(w, "q"))) {
+        char *t = strtok(NULL, " ,");
+        if (t) { orden_directa(w[0], t); return; }
+        /* "s" solo sigue siendo el estado del controlador (abajo) */
+    }
+    if (!strcmp(w, "eco")) {
+        char *t = strtok(NULL, " ,");
+        s_eco = !(t && t[0] == '0');
+        printf("ECO,%d\n", s_eco ? 1 : 0);
+        return;
+    }
     /* "p3": elige la pata 3. "p3 f 0.5": la elige y sigue con la orden. */
     if (s_cfg->es_maestra && w[0] == 'p' && w[1] >= '1' && w[1] <= '0' + LEG_CAN_MAX_LEGS && !w[2]) {
         elegir(w[1] - '0');
         w = strtok(NULL, " ,");
         if (!w) return;
     }
+    if (s_cfg->es_maestra && robot_mov_comando(w)) return;   /* secuencias: mueven las patas armadas */
     if (s_cfg->es_maestra && robot_comando(w)) return;   /* cinematica y marcha: no usan CAN */
     char *x = strtok(NULL, " ,"), *y = strtok(NULL, " ,");
     if (!x && strlen(w) == 1) { comando(w[0]); return; }
@@ -944,7 +1082,10 @@ static void procesar_linea(char *l)
         printf("STREAM,%d\n", s_stream ? 1 : 0);
     }
     else if (!strcmp(w, "escanear")) escanear();
-    else if (!strcmp(w, "armar")) armar();
+    else if (!strcmp(w, "armar")) {
+        if (x && !strcmp(x, "todas")) armar_todas();
+        else armar();
+    }
     else if (!strcmp(w, "d") || !strcmp(w, "desarmar")) {
         if (x && !strcmp(x, "todas")) desarmar_todas();
         else if (!x) desarmar();
@@ -991,24 +1132,26 @@ void prueba_can_ejecutar(const prueba_can_cfg_t *cfg)
 
         uint32_t a;
         if (s_instalado && twai_read_alerts(&a, 0) == ESP_OK) procesar_alertas(a);
-        if (s_cfg->es_maestra) { recuperar_bus(); latido(); robot_sim_tick(); }
+        if (s_cfg->es_maestra) { recuperar_bus(); latido(); robot_sim_tick(); robot_mov_tick(); }
 
-        /* Las ordenes se escriben y se confirman con Enter. */
+        /* Las ordenes se escriben y se confirman con Enter. Hasta 512 caracteres por
+         * vuelta: la pagina robot_control manda puntos de 6 patas a 50 Hz (~8 kB/s). */
         char c;
-        for (int i = 0; i < 16 && read(STDIN_FILENO, &c, 1) == 1; i++) {
+        for (int i = 0; i < 512 && read(STDIN_FILENO, &c, 1) == 1; i++) {
             if (c == '\r' || c == '\n') {
                 if (larga) puts("\nAVISO,linea demasiado larga: descartada");
-                else if (n) { linea[n] = '\0'; putchar('\n'); procesar_linea(linea); }
+                else if (n) { linea[n] = '\0'; if (s_eco) putchar('\n'); procesar_linea(linea); }
                 n = 0;
                 larga = false;
             } else if ((c == '\b' || c == 0x7F) && n) {
-                n--; fputs("\b \b", stdout);
+                n--; if (s_eco) fputs("\b \b", stdout);
             } else if (isprint((unsigned char)c) && n >= sizeof linea - 1) {
                 larga = true;
             } else if (isprint((unsigned char)c)) {
-                linea[n++] = c; putchar(c);   /* eco: el monitor no muestra lo que se escribe */
+                linea[n++] = c;
+                if (s_eco) putchar(c);   /* eco: el monitor no muestra lo que se escribe */
             }
-            fflush(stdout);
         }
+        fflush(stdout);
     }
 }

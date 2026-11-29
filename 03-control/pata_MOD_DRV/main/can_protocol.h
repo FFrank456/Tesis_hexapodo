@@ -24,6 +24,15 @@
  *   [05]                        DESARMAR: suelta las articulaciones (como PARO,
  *                               pero solo esta pata).        -> DETENIDA
  *   [06]                        IDENT: quien eres             -> [06 mac0..mac5]
+ *   [07 c c f f t t tm]         SEGUIR (27-nov): un punto de una trayectoria que la
+ *                               maestra manda a 20-50 Hz. Angulos ABSOLUTOS de las tres
+ *                               articulaciones en decimas de mrad (int16 LE, +-3.27 rad);
+ *                               tm = instante del punto en ms, modulo 256. La pata saca
+ *                               la velocidad de avance de dos puntos seguidos y la suma
+ *                               a su lazo de posicion, sin reiniciar los lazos. Si pasan
+ *                               LEG_CAN_FOLLOW_TIMEOUT_US sin puntos, sostiene el ultimo
+ *                               como un IR_A. IR_A cancela el seguimiento.
+ *                                                           -> ESTADO | RECHAZADA | DESARMADA
  *
  * Respuestas (0x200 + pata):
  *   [00] PONG   [01] ACEPTADA   [02] DESARMADA   [04] DETENIDA
@@ -57,8 +66,12 @@ enum {
     LEG_CAN_CMD_ZERO = 4,
     LEG_CAN_CMD_DISARM = 5,
     LEG_CAN_CMD_IDENT = 6,
+    LEG_CAN_CMD_FOLLOW = 7,
 };
 #define LEG_CAN_GOTO_DLC 8
+#define LEG_CAN_FOLLOW_DLC 8
+#define LEG_CAN_FOLLOW_SCALE 10000.0   /* decimas de mrad por rad */
+#define LEG_CAN_FOLLOW_TIMEOUT_US 100000
 #define LEG_CAN_STATUS_DLC 8
 #define LEG_CAN_IDENT_DLC 7
 
@@ -89,6 +102,7 @@ enum {
 
 /* Rango permitido por articulacion (mrad, respecto del cero del encoder).
  * Son los rangos por defecto del dashboard: coxa -0.5..1.5, femur -1..1,
- * tibia -1..0.7 rad. */
-#define LEG_CAN_MIN_MRAD {-500, -1000, -1000}
-#define LEG_CAN_MAX_MRAD {1500, 1000, 700}
+ * femur y tibia -1.8..1.8 rad (29-nov, a pedido del usuario; antes +-1, y tibia
+ * -1..0.7). Tibia ampliada a +-2.0 el 29-nov (el gemelo mostro la tibia real en 1.98; la\n * identificacion del 20-nov habia visto los topes cerca de +-1.75). */
+#define LEG_CAN_MIN_MRAD {-500, -1800, -2000}
+#define LEG_CAN_MAX_MRAD {1500, 1800, 2000}

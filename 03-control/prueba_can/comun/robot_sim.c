@@ -26,13 +26,14 @@
 #define SIM_US 100000
 #define GRADO 0.01745329f
 #define VEL_MAX 2.0f        /* rad/s: PLIMIT de las patas */
-#define CFG_VERSION 1U
+#define CFG_VERSION 2U   /* 2: signos de encoder por pata */
 
 typedef struct {
     uint32_t version;
     robot_cfg_t cfg;
     float ciclo_s;
     int32_t mapa[ROBOT_PATAS];
+    int8_t signo[ROBOT_PATAS][3];
 } guardado_t;
 static bool s_nvs;
 
@@ -80,7 +81,13 @@ void robot_iniciar(void)
     if (nvs_open("robot", NVS_READONLY, &h) != ESP_OK) { puts("NVS,VACIA"); return; }
     e = nvs_get_blob(h, "cfg", &g, &n);
     nvs_close(h);
-    if (e == ESP_OK && n == sizeof g && g.version == CFG_VERSION && mapa_valido(g.mapa) &&
+    bool signos_ok = e == ESP_OK && n == sizeof g && g.version == CFG_VERSION;
+    for (int i = 0; signos_ok && i < ROBOT_PATAS; i++)
+        for (int j = 0; j < 3; j++) signos_ok = signos_ok && (g.signo[i][j] == 1 || g.signo[i][j] == -1);
+    if (signos_ok)   /* los signos antes de validar: la marcha los usa */
+        for (int i = 0; i < ROBOT_PATAS; i++)
+            for (int j = 0; j < 3; j++) robot_poner_signo(i, j, g.signo[i][j]);
+    if (signos_ok && mapa_valido(g.mapa) &&
         robot_validar(&g.cfg, &v) == ROBOT_OK && ciclo_valido(&v, g.ciclo_s)) {
         s_cfg = g.cfg;
         s_ciclo_s = g.ciclo_s;
@@ -97,7 +104,10 @@ static void guardar(void)
     g.version = CFG_VERSION;
     g.cfg = s_cfg;
     g.ciclo_s = s_ciclo_s;
-    for (int i = 0; i < ROBOT_PATAS; i++) g.mapa[i] = s_mapa[i];
+    for (int i = 0; i < ROBOT_PATAS; i++) {
+        g.mapa[i] = s_mapa[i];
+        for (int j = 0; j < 3; j++) g.signo[i][j] = (int8_t)robot_signo(i, j);
+    }
     nvs_handle_t h;
     esp_err_t e = nvs_open("robot", NVS_READWRITE, &h);
     if (e == ESP_OK) {
@@ -122,6 +132,11 @@ static void imprimir_cfg(void)
     printf("ROB,%s,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f", k_marcha[s_cfg.marcha], s_cfg.radio, s_cfg.altura,
            s_cfg.paso_x, s_cfg.paso_y, s_cfg.paso_giro / GRADO, s_cfg.elevacion, s_ciclo_s);
     for (int i = 0; i < ROBOT_PATAS; i++) printf(",%d", s_mapa[i]);
+    putchar('\n');
+    /* SIGNOS,c,f,t de la posicion 1, luego 2..6: +1 o -1 respecto de la pata 1 */
+    fputs("SIGNOS", stdout);
+    for (int i = 0; i < ROBOT_PATAS; i++)
+        for (int j = 0; j < 3; j++) printf(",%d", (int)robot_signo(i, j));
     putchar('\n');
 }
 
@@ -208,7 +223,8 @@ void robot_ayuda(void)
     puts("  ciclo <s>                  duracion de un ciclo (4..60)");
     puts("  sim 1 | sim 0 | sim pausa | sim sig    (sig = avanza 1/24 de ciclo)");
     puts("  mapa <6 IDs>               ID CAN de cada posicion (DD MD TD TI MI DI)");
-    puts("  guardar                    configuracion y mapa en la flash de la maestra");
+    puts("  signos [<pos> <c> <f> <t>] signo del encoder de cada pata respecto de la pata 1 (1 o -1)");
+    puts("  guardar                    configuracion, mapa y signos en la flash de la maestra");
     puts("  ci <x> <y> <z>             inversa de una pata (mm, marco de J0);  ci test");
 }
 
@@ -263,6 +279,23 @@ bool robot_comando(const char *w)
         }
         if (ok && mapa_valido(m)) { for (int i = 0; i < ROBOT_PATAS; i++) s_mapa[i] = (int)m[i]; imprimir_cfg(); }
         else puts("AVISO,uso: mapa <6 IDs distintos, 1..6> en orden DD MD TD TI MI DI");
+    } else if (!strcmp(w, "signos")) {   /* "signos" muestra; "signos <pos 1..6> <c> <f> <t>" (1 o -1) cambia */
+        float p = 0, s[3] = {0};
+        char *t = strtok(NULL, " ,"), *fin = NULL;
+        if (t) {
+            p = strtof(t, &fin);
+            bool ok = fin != t && *fin == '\0' && p >= 1 && p <= 6 && p == floorf(p);
+            for (int j = 0; ok && j < 3; j++) ok = num(&s[j]) && (s[j] == 1 || s[j] == -1);
+            if (!ok) puts("AVISO,uso: signos <posicion 1..6> <coxa> <femur> <tibia>, cada uno 1 o -1 respecto de la pata 1");
+            else {
+                for (int j = 0; j < 3; j++) robot_poner_signo((int)p - 1, j, s[j]);
+                robot_val_t v;
+                if (robot_validar(&s_cfg, &v) != ROBOT_OK)
+                    printf("AVISO,con estos signos la marcha actual no es valida (%s): ajusta la postura\n", k_motivo[v.motivo]);
+                puts("AVISO,para conservarlos usa 'guardar'");
+            }
+        }
+        imprimir_cfg();
     } else if (!strcmp(w, "guardar")) {
         guardar();
     } else if (!strcmp(w, "sim")) {
@@ -288,6 +321,16 @@ bool robot_comando(const char *w)
         else printf("CI,%s\n", k_motivo[r]);
     } else return false;
     return true;
+}
+
+const robot_cfg_t *robot_sim_cfg(void) { robot_iniciar(); return &s_cfg; }
+int robot_sim_mapa(int pos) { return pos >= 0 && pos < ROBOT_PATAS ? s_mapa[pos] : 0; }
+void robot_sim_detener(void)
+{
+    if (s_sim == SIM_PARADA) return;
+    s_sim = SIM_PARADA;
+    s_fase = s_x = s_y = s_rumbo = 0;
+    puts("SIM,PARADA,0.0000,0.0,0.0,0.0,0.0");
 }
 
 void robot_sim_tick(void)

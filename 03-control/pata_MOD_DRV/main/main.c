@@ -74,10 +74,28 @@
 #define CURRENT_REF_INITIAL_A               0.0f
 /* Below this hold current the gravity hold falls back to the brake. */
 #define GRAVITY_HOLD_MIN_A                  0.01f
+/* CAN SEGUIR: hold the last point after this silence (= LEG_CAN_FOLLOW_TIMEOUT_US)
+ * and extrapolate the reference at most this far past the last point. */
+#define FOLLOW_TIMEOUT_US                   100000LL
+#define FOLLOW_AHEAD_US                     40000LL
 /* Cascade: brake (instead of coasting) when the axis runs this much faster
  * than the speed reference and the current loop has nothing to drive, e.g. a
  * leg lowering under its own weight. */
 #define OVERSPEED_BRAKE_RAD_S               0.5f
+/* Stiff hold (HOLDK,K,D, 29-nov): in POSITION the current reference also gets
+ * the signed term K*(reference - position) - D*speed, like a spring with a
+ * damper, in BOTH directions and without waiting for the axis to stop. The
+ * speed loop alone builds up current slowly (its I term) and only pushes in the
+ * motion direction, so a hand could move the leg with little resistance.
+ * K in CS-equivalent A per rad, D in A per rad/s; K = 0 turns it off. */
+#define STIFF_K_MAX_A_RAD                   20.0f
+#define STIFF_D_MAX_A_S_RAD                 2.0f
+/* Smoothing (first try at K=6 bounced and tripped nFAULT): no spring inside the
+ * position tolerance, no damper below the encoder speed noise (1 count in the
+ * 20 ms window = 0.11 rad/s), and the term is low-pass filtered so the current
+ * never flips direction abruptly. */
+#define STIFF_SPEED_NOISE_RAD_S             0.15f
+#define STIFF_FILTER_TAU_US                 20000.0f
 /* Friction feed-forward in the current reference (FRICI,Ic,Is): Coulomb Ic
  * while the joint moves the commanded way; when it is stuck the term ramps
  * from Ic to Is in FRIC_BREAKAWAY_RAMP_US (breakaway push) and stays there. */
@@ -166,6 +184,7 @@ typedef enum {
 typedef enum {
     TELEMETRY_LEGACY = 0,
     TELEMETRY_MULTI = 1,
+    TELEMETRY_OFF = 2,      /* only replies and errors: the PC drives the legs over USB */
 } telemetry_mode_t;
 
 typedef struct {
@@ -231,6 +250,7 @@ typedef struct {
     float fricb_start, fricb_ramp_ms, dither_pct, dither_hz;
     float gravity_a;
     float gravity_offset_rad;
+    float stiff_k, stiff_d, stiff_term_a;
 } telemetry_t;
 
 typedef struct {
@@ -290,6 +310,11 @@ typedef struct {
     bool gravity_holding;     /* POSITION at rest, current = gravity hold only (display) */
     float speed_current_a;    /* speed-loop output, magnitude in the motion direction */
     motor_direction_t drive_direction; /* direction the current loop actually drives */
+    float stiff_k_a_rad;      /* HOLDK: stiffness, CS-equivalent A per rad (0 = off) */
+    float stiff_d_a_s_rad;    /* HOLDK: damping, A per rad/s */
+    float stiff_term_a;       /* signed term applied in the last step (+ = CW), telemetry */
+    float stiff_filtered_a;   /* low-pass state of the HOLDK term */
+    int64_t stiff_last_us;
     telemetry_t telemetry;
 } motor_t;
 
@@ -613,11 +638,22 @@ static uint8_t g_can_reason;         /* reason of the last REJECTED */
 static uint32_t g_can_timeouts;
 static const int16_t k_can_min_mrad[MOTOR_COUNT] = LEG_CAN_MIN_MRAD;
 static const int16_t k_can_max_mrad[MOTOR_COUNT] = LEG_CAN_MAX_MRAD;
+/* SEGUIR: previous point of each joint, to get the feed-forward speed. */
+static bool g_can_follow_valid[MOTOR_COUNT];
+static double g_can_follow_ref[MOTOR_COUNT];
+static uint8_t g_can_follow_ms[MOTOR_COUNT];
+static int64_t g_can_follow_rx[MOTOR_COUNT];
+static uint32_t g_can_follow_points;
+/* Who armed the leg (28-nov): the CAN master or the PC over USB (LEG,... commands).
+ * Only that side may move it and refresh its heartbeat; PARO and STOP work for both. */
+enum { LEG_SRC_CAN = 0, LEG_SRC_SERIAL = 1 };
+static uint8_t g_arm_source;
 
 static void leg_can_disarm(void)
 {
     for (int i = 0; i < MOTOR_COUNT; ++i) {
         if (g_can_active_mask & (1U << i)) control_stop(&g_motors[i]);
+        g_can_follow_valid[i] = false;
     }
     g_can_active_mask = 0;
     g_can_armed = false;
@@ -631,19 +667,37 @@ static bool motor_stopped_with_encoder(int i)
            fabs(enc.output_speed_rad_s) <= POSITION_STOP_RAD_S;
 }
 
-static bool leg_can_arm(void)
+static bool leg_arm(uint8_t source)
 {
     twai_status_info_t status;
-    if (!g_can_ready || twai_get_status_info(&status) != ESP_OK ||
-        status.state != TWAI_STATE_RUNNING) { g_can_reason = LEG_CAN_REASON_CONTROL; return false; }
+    /* The CAN bus is only required when the CAN master arms the leg. */
+    if (source == LEG_SRC_CAN && (!g_can_ready || twai_get_status_info(&status) != ESP_OK ||
+        status.state != TWAI_STATE_RUNNING)) { g_can_reason = LEG_CAN_REASON_CONTROL; return false; }
     if (g_can_armed) { g_can_reason = LEG_CAN_REASON_ARMED; return false; }
     for (int i = 0; i < MOTOR_COUNT; ++i) {
         if (!motor_stopped_with_encoder(i)) { g_can_reason = LEG_CAN_REASON_NOT_STOPPED; return false; }
     }
-    for (int i = 0; i < MOTOR_COUNT; ++i) g_can_reference_id[i] = encoder_sample(i).reference_id;
+    for (int i = 0; i < MOTOR_COUNT; ++i) {
+        g_can_reference_id[i] = encoder_sample(i).reference_id;
+        g_can_follow_valid[i] = false;
+    }
     g_can_active_mask = 0;
     g_can_armed = true;
+    g_arm_source = source;
     g_can_deadline = esp_timer_get_time() + LEG_CAN_TIMEOUT_US;
+    return true;
+}
+
+static bool leg_can_arm(void) { return leg_arm(LEG_SRC_CAN); }
+
+/* Heartbeat for both sources: disarm when the side that armed the leg goes silent.
+ * Caller owns g_motor_lock. Returns true if it disarmed now. */
+static bool leg_check_timeout(int64_t now)
+{
+    if (!g_can_armed || now < g_can_deadline) return false;
+    leg_can_disarm();
+    g_can_timeouts++;
+    printf(g_arm_source == LEG_SRC_SERIAL ? "LEG,DISARMED,pc_timeout\n" : "CAN,DISARMED,master_timeout\n");
     return true;
 }
 
@@ -692,6 +746,63 @@ static uint8_t leg_can_goto(const twai_message_t *frame)
             g_can_active_mask |= (uint8_t)(1U << i);
         }
     }
+    return LEG_CAN_ACCEPTED;
+}
+
+/* SEGUIR: one point of the master's trajectory for the three joints. A joint
+ * not yet under CAN must be stopped and is started in POSITION; a joint that
+ * already is takes the point in place, without resetting its loops. The
+ * feed-forward speed comes from this point and the previous one, using the
+ * master's timestamps (not the arrival times, which carry the bus jitter). */
+static uint8_t leg_can_follow(const twai_message_t *frame, int64_t now)
+{
+    if (!g_can_armed) return LEG_CAN_DISARMED;
+    double refs[MOTOR_COUNT];
+    for (int i = 0; i < MOTOR_COUNT; ++i) {
+        int v = frame_i16(&frame->data[1 + 2*i]);
+        if (v < k_can_min_mrad[i] * 10 || v > k_can_max_mrad[i] * 10) return leg_can_reject(LEG_CAN_REASON_RANGE);
+        if (g_motors[i].nfault_low_ms >= DRV_NFAULT_FILTER_MS) return leg_can_reject(LEG_CAN_REASON_NFAULT);
+        if (encoder_sample(i).reference_id != g_can_reference_id[i]) {
+            leg_can_disarm();
+            return leg_can_reject(LEG_CAN_REASON_CONTROL);
+        }
+        bool active = (g_can_active_mask & (1U << i)) && g_motors[i].control_mode == CONTROL_MODE_POSITION;
+        if (!active && !motor_stopped_with_encoder(i)) return leg_can_reject(LEG_CAN_REASON_NOT_STOPPED);
+        refs[i] = v / LEG_CAN_FOLLOW_SCALE;
+    }
+    uint8_t ms = frame->data[7];
+    for (int i = 0; i < MOTOR_COUNT; ++i) {
+        motor_t *m = &g_motors[i];
+        bool active = (g_can_active_mask & (1U << i)) && m->control_mode == CONTROL_MODE_POSITION;
+        float ff = 0.0f;
+        if (active && g_can_follow_valid[i] && now - g_can_follow_rx[i] <= 2 * LEG_CAN_FOLLOW_TIMEOUT_US) {
+            unsigned dt = (uint8_t)(ms - g_can_follow_ms[i]);
+            if (dt >= 5 && dt <= 100) {
+                float vmax = m->position.max_speed_rad_s;
+                ff = clamp_float((float)((refs[i] - g_can_follow_ref[i]) / (dt * 1e-3)), -vmax, vmax);
+            }
+        }
+        if (!active) {
+            position_take_reference(m, refs[i]);
+            if (!control_start_position(m)) {
+                leg_can_disarm();
+                return leg_can_reject(LEG_CAN_REASON_CONTROL);
+            }
+            g_can_active_mask |= (uint8_t)(1U << i);
+        }
+        portENTER_CRITICAL(&g_state_lock);
+        if (!m->position.following) m->position.reference_rad = refs[i];
+        m->position.follow_ref_rad = refs[i];
+        m->position.feedforward_rad_s = ff;
+        m->position.follow_time_us = now;
+        m->position.following = true;
+        portEXIT_CRITICAL(&g_state_lock);
+        g_can_follow_valid[i] = true;
+        g_can_follow_ref[i] = refs[i];
+        g_can_follow_ms[i] = ms;
+        g_can_follow_rx[i] = now;
+    }
+    g_can_follow_points++;
     return LEG_CAN_ACCEPTED;
 }
 
@@ -753,11 +864,7 @@ static void leg_can_task(void *arg)
         xSemaphoreTake(g_motor_lock, portMAX_DELAY);
         twai_read_alerts(&alerts, 0);
         int64_t now = esp_timer_get_time();
-        if (g_can_armed && now >= g_can_deadline) {
-            leg_can_disarm();
-            g_can_timeouts++;
-            printf("CAN,DISARMED,master_timeout\n");
-        }
+        leg_check_timeout(now);
         for (int i = 0; i < MOTOR_COUNT; ++i) {
             if ((g_can_active_mask & (1U << i)) &&
                 g_motors[i].control_mode != CONTROL_MODE_POSITION) {
@@ -766,7 +873,8 @@ static void leg_can_task(void *arg)
             }
         }
         if (alerts & (TWAI_ALERT_BUS_OFF | TWAI_ALERT_RX_QUEUE_FULL)) {
-            leg_can_disarm();
+            /* A bad bus only matters if the CAN master is the one in charge. */
+            if (g_arm_source == LEG_SRC_CAN) leg_can_disarm();
             twai_clear_receive_queue();
             received = false;
         }
@@ -780,13 +888,23 @@ static void leg_can_task(void *arg)
                 respond = g_can_leg_id != 0;
             } else if (g_can_leg_id && frame.identifier == (uint32_t)LEG_CAN_COMMAND_ID(g_can_leg_id)) {
                 respond = true;
-                if (g_can_armed) g_can_deadline = now + LEG_CAN_TIMEOUT_US;   /* latido */
+                bool pc_owns = g_can_armed && g_arm_source == LEG_SRC_SERIAL;
+                if (g_can_armed && !pc_owns) g_can_deadline = now + LEG_CAN_TIMEOUT_US;   /* latido */
                 uint8_t dlc = frame.data_length_code, cmd = dlc ? frame.data[0] : 0;
                 if (dlc == 0) r.data[0] = LEG_CAN_PONG;
+                else if (pc_owns && (cmd == LEG_CAN_CMD_GOTO || cmd == LEG_CAN_CMD_FOLLOW))
+                    r.data[0] = leg_can_reject(LEG_CAN_REASON_ARMED);   /* the PC is moving it over USB */
                 else if (cmd == LEG_CAN_CMD_ARM && dlc == 1)
                     r.data[0] = leg_can_arm() ? LEG_CAN_ACCEPTED : LEG_CAN_REJECTED;
                 else if (cmd == LEG_CAN_CMD_GOTO && dlc == LEG_CAN_GOTO_DLC)
                     r.data[0] = leg_can_goto(&frame);
+                else if (cmd == LEG_CAN_CMD_FOLLOW && dlc == LEG_CAN_FOLLOW_DLC) {
+                    /* Accepted points answer with ESTADO: the master gets the
+                     * tracking at the rate it sends, without asking. */
+                    uint8_t c = leg_can_follow(&frame, now);
+                    if (c == LEG_CAN_ACCEPTED) leg_can_fill_status(&r);
+                    else r.data[0] = c;
+                }
                 else if (cmd == LEG_CAN_CMD_STATUS && dlc == 1)
                     leg_can_fill_status(&r);
                 else if (cmd == LEG_CAN_CMD_ZERO && dlc == 2)
@@ -836,11 +954,98 @@ static void leg_can_print_status(void)
         return;
     }
     printf("CAN,STATUS,leg_id=%u,state=%d,rx_pin=%d,tx_errors=%lu,rx_errors=%lu,bus_errors=%lu,"
-           "rx_missed=%lu,armed=%d,active_mask=0x%02X,timeouts=%lu,last_reason=%u\n",
+           "rx_missed=%lu,armed=%d,active_mask=0x%02X,timeouts=%lu,last_reason=%u,follow_points=%lu\n",
            g_can_leg_id, (int)status.state, gpio_get_level(CAN_RX_GPIO),
            (unsigned long)status.tx_error_counter, (unsigned long)status.rx_error_counter,
            (unsigned long)status.bus_error_count, (unsigned long)status.rx_missed_count,
-           g_can_armed ? 1 : 0, g_can_active_mask, (unsigned long)g_can_timeouts, g_can_reason);
+           g_can_armed ? 1 : 0, g_can_active_mask, (unsigned long)g_can_timeouts, g_can_reason,
+           (unsigned long)g_can_follow_points);
+}
+
+/* LEG,... over USB (28-nov): the same orders as the CAN protocol, for a PC that drives
+ * the legs directly. They build the same frame and call the same functions, so ranges,
+ * nFAULT, zero and following behave exactly as over CAN. Caller owns g_motor_lock.
+ *   LEG,ARM | LEG,DISARM | LEG,STATUS | LEG,ZERO,mask
+ *   LEG,GOTO,mask,c,f,t        absolute rad, like IR_A
+ *   LEG,FOLLOW,c,f,t,ms        one trajectory point, like SEGUIR (ms = PC time mod 256)
+ * Replies: LEG,ACK,<order> | LEG,REJ,<order>,<reason> | LEG,ST,ms,flags,c,f,t (rad).
+ * Armed from USB, the leg disarms after LEG_CAN_TIMEOUT_US without LEG orders. */
+static void leg_serial_print_status(void)
+{
+    twai_message_t r = {0};
+    leg_can_fill_status(&r);
+    printf("LEG,ST,%lu,%u", (unsigned long)(esp_timer_get_time() / 1000), r.data[1]);
+    for (int i = 0; i < MOTOR_COUNT; ++i) {
+        double pos = encoder_sample(i).output_position_rad;
+        printf(",%.4f", isfinite(pos) ? pos : 0.0);
+    }
+    putchar('\n');
+}
+
+static void leg_serial_reply(const char *order, uint8_t code)
+{
+    if (code == LEG_CAN_ACCEPTED) printf("LEG,ACK,%s\n", order);
+    else if (code == LEG_CAN_DISARMED) printf("LEG,REJ,%s,disarmed\n", order);
+    else printf("LEG,REJ,%s,%u\n", order, g_can_reason);
+}
+
+static bool leg_serial_floats(float *v, int n)
+{
+    for (int i = 0; i < n; ++i)
+        if (!control_parse_float(strtok(NULL, ","), &v[i]) || !isfinite(v[i])) return false;
+    return strtok(NULL, ",") == NULL;
+}
+
+static int leg_pose_restore(void);   /* NVS block, below */
+
+static void leg_serial_command(void)
+{
+    char *order = strtok(NULL, ",");
+    int64_t now = esp_timer_get_time();
+    if (!order) { puts("ERR,LEG,expected_ARM_DISARM_STATUS_ZERO_GOTO_FOLLOW"); return; }
+    bool pc_owns = g_can_armed && g_arm_source == LEG_SRC_SERIAL;
+    if (pc_owns) g_can_deadline = now + LEG_CAN_TIMEOUT_US;   /* heartbeat */
+    bool can_owns = g_can_armed && g_arm_source == LEG_SRC_CAN;
+    twai_message_t f = {0};
+    float v[4];
+    if (strcmp(order, "ARM") == 0) {
+        leg_serial_reply(order, leg_arm(LEG_SRC_SERIAL) ? LEG_CAN_ACCEPTED : LEG_CAN_REJECTED);
+    } else if (strcmp(order, "DISARM") == 0) {
+        leg_can_disarm();
+        leg_serial_reply(order, LEG_CAN_ACCEPTED);
+    } else if (strcmp(order, "STATUS") == 0) {
+        leg_serial_print_status();
+    } else if (strcmp(order, "ZERO") == 0) {
+        if (!leg_serial_floats(v, 1) || v[0] != floorf(v[0]) || v[0] < 1 || v[0] > 7) { puts("ERR,LEG,ZERO,expected_mask_1_to_7"); return; }
+        leg_serial_reply(order, leg_can_zero((uint8_t)v[0]));
+    } else if (strcmp(order, "REPOSE") == 0) {
+        /* 29-nov: the encoders take the saved boot pose again (NVS,POSE), as at power-up. */
+        if (g_can_armed) { puts("LEG,REJ,REPOSE,5"); return; }
+        for (int i = 0; i < MOTOR_COUNT; ++i) if (!motor_is_stopped(&g_motors[i])) { puts("LEG,REJ,REPOSE,4"); return; }
+        int r = leg_pose_restore();
+        if (r < 0) puts("LEG,REJ,REPOSE,nopose");
+        else { puts("LEG,ACK,REPOSE"); leg_serial_print_status(); }
+    } else if (strcmp(order, "GOTO") == 0) {
+        if (!leg_serial_floats(v, 4) || v[0] != floorf(v[0]) || v[0] < 1 || v[0] > 7) { puts("ERR,LEG,GOTO,expected_mask,c,f,t"); return; }
+        if (can_owns) { g_can_reason = LEG_CAN_REASON_ARMED; leg_serial_reply(order, LEG_CAN_REJECTED); return; }
+        f.data_length_code = LEG_CAN_GOTO_DLC;
+        f.data[0] = LEG_CAN_CMD_GOTO;
+        f.data[1] = (uint8_t)v[0];
+        for (int i = 0; i < MOTOR_COUNT; ++i) put_i16(&f.data[2 + 2*i], (int)lroundf(v[1 + i] * 1000.0f));
+        leg_serial_reply(order, leg_can_goto(&f));
+    } else if (strcmp(order, "FOLLOW") == 0) {
+        if (!leg_serial_floats(v, 4) || v[3] < 0 || v[3] > 255) { puts("ERR,LEG,FOLLOW,expected_c,f,t,ms"); return; }
+        if (can_owns) { g_can_reason = LEG_CAN_REASON_ARMED; leg_serial_reply(order, LEG_CAN_REJECTED); return; }
+        f.data_length_code = LEG_CAN_FOLLOW_DLC;
+        f.data[0] = LEG_CAN_CMD_FOLLOW;
+        for (int i = 0; i < MOTOR_COUNT; ++i) put_i16(&f.data[1 + 2*i], (int)lround(v[i] * LEG_CAN_FOLLOW_SCALE));
+        f.data[7] = (uint8_t)v[3];
+        uint8_t c = leg_can_follow(&f, now);
+        if (c == LEG_CAN_ACCEPTED) leg_serial_print_status();   /* the PC gets the tracking with each point */
+        else leg_serial_reply(order, c);
+    } else {
+        puts("ERR,LEG,expected_ARM_DISARM_STATUS_ZERO_GOTO_FOLLOW");
+    }
 }
 #endif
 
@@ -1036,12 +1241,38 @@ static float gravity_hold_a(const motor_t *m, double position_rad)
     return hold;
 }
 
+/* HOLDK term (signed, + = CW like the encoder and the gravity term): the
+ * position error pushes back at once, in either direction. POSITION only. */
+static float stiff_hold_a(motor_t *m, const encoder_sample_t *encoder, int64_t now_us)
+{
+    if (m->control_mode != CONTROL_MODE_POSITION || m->stiff_k_a_rad <= 0.0f ||
+        !isfinite(encoder->output_position_rad) || !isfinite(m->position.reference_rad)) {
+        m->stiff_filtered_a = 0.0f; m->stiff_last_us = 0;
+        return 0.0f;
+    }
+    float error = (float)(m->position.reference_rad - encoder->output_position_rad);
+    float tol = m->position.tolerance_rad;
+    float outside = fabsf(error) > tol ? (error > 0 ? error - tol : error + tol) : 0.0f;
+    float term = m->stiff_k_a_rad * outside;
+    if (encoder->speed_valid && isfinite(encoder->output_speed_rad_s) &&
+        fabsf((float)encoder->output_speed_rad_s) > STIFF_SPEED_NOISE_RAD_S)
+        term -= m->stiff_d_a_s_rad * (float)encoder->output_speed_rad_s;
+    float limit = m->speed.current_limit_a;
+    term = clamp_float(term, -limit, limit);
+    float dt = m->stiff_last_us ? (float)(now_us - m->stiff_last_us) : 1000.0f;
+    m->stiff_last_us = now_us;
+    float a = clamp_float(dt / (STIFF_FILTER_TAU_US + dt), 0.0f, 1.0f);
+    m->stiff_filtered_a += a * (term - m->stiff_filtered_a);
+    return m->stiff_filtered_a;
+}
+
 static float cascade_current(const motor_t *m, float speed_part_a, double position_rad,
-                             motor_direction_t *drive, float *gravity_term_a)
+                             float stiff_a, motor_direction_t *drive, float *gravity_term_a)
 {
     float limit = m->speed.current_limit_a;
     float hold = gravity_hold_a(m, position_rad);
     if (gravity_term_a) *gravity_term_a = hold;
+    hold += stiff_a;
     if (hold == 0.0f) {
         *drive = m->control_direction;
         return clamp_float(speed_part_a, 0.0f, limit);
@@ -1102,6 +1333,19 @@ static void motor_control_step(motor_t *m, int64_t now_us, const control_rates_t
             bool downstream=m->speed.limited ||
                 (m->pid.output_percent>=m->pid.output_max_percent-0.01f && m->pid.error_a>0);
             int previous_direction=m->position.direction;
+            /* SEGUIR: between two points the reference advances at the
+             * feed-forward speed (at most one period ahead). Without points for
+             * LEG_CAN_FOLLOW_TIMEOUT_US it keeps the last one, like an IR_A. */
+            if(m->position.following) {
+                int64_t age=encoder.time_us-m->position.follow_time_us;
+                if(age>FOLLOW_TIMEOUT_US) {
+                    m->position.following=false;m->position.feedforward_rad_s=0;
+                    m->position.reference_rad=m->position.follow_ref_rad;
+                } else {
+                    float ahead=(float)(age<0 ? 0 : age>FOLLOW_AHEAD_US ? FOLLOW_AHEAD_US : age)*1e-6f;
+                    m->position.reference_rad=m->position.follow_ref_rad+m->position.feedforward_rad_s*ahead;
+                }
+            }
             if(!position_pi_update(&m->position,encoder.output_position_rad,encoder.output_speed_rad_s,
                                    encoder.time_us,downstream)) {
                 stop_for_sensing=true;m->pending_position_fault=true;
@@ -1110,7 +1354,7 @@ static void motor_control_step(motor_t *m, int64_t now_us, const control_rates_t
                     speed_pi_reset(&m->speed);
                     /* With GRAV the current loop keeps holding the link (signed
                      * cascade): do not drop its integrator here. */
-                    if(!has_gravity(m)){pid_reset(&m->pid);m->pid.current_ref_a=0;}
+                    if(!has_gravity(m) && m->stiff_k_a_rad<=0.0f){pid_reset(&m->pid);m->pid.current_ref_a=0;}
                     m->speed_current_a=0;
                     m->speed.last_update_us=encoder.time_us;
                 }
@@ -1154,8 +1398,10 @@ static void motor_control_step(motor_t *m, int64_t now_us, const control_rates_t
         motor_direction_t drive;
         float gravity_term = 0.0f;
         m->friction_term_a = friction_feedforward(m, &encoder, encoder.time_us);
+        m->stiff_term_a = stiff_hold_a(m, &encoder, now_us);
         m->pid.current_ref_a = cascade_current(m, m->speed_current_a + m->friction_term_a,
-                                               encoder.output_position_rad, &drive, &gravity_term);
+                                               encoder.output_position_rad, m->stiff_term_a,
+                                               &drive, &gravity_term);
         m->gravity_holding = m->control_mode == CONTROL_MODE_POSITION && gravity_term != 0.0f &&
             m->pid.current_ref_a > 0 &&
             (m->position.state != POSITION_TRACK || m->speed_current_a == 0.0f);
@@ -1172,6 +1418,7 @@ static void motor_control_step(motor_t *m, int64_t now_us, const control_rates_t
     } else if (!cascade) {
         m->drive_direction = m->control_direction;
         m->gravity_holding = false;
+        m->stiff_term_a = 0.0f;
         m->friction_term_a = 0.0f; m->friction_breakaway = false; m->friction_stuck_since_us = 0;
     }
     if (m->control_mode != CONTROL_MODE_OPEN) {
@@ -1275,6 +1522,7 @@ static void motor_control_step(motor_t *m, int64_t now_us, const control_rates_t
     t->fmap_bins[1] = m->fmap[1].valid ? m->fmap[1].n : 0;
     t->gravity_a = m->gravity_a;
     t->gravity_offset_rad = m->gravity_offset_rad;
+    t->stiff_k = m->stiff_k_a_rad; t->stiff_d = m->stiff_d_a_s_rad; t->stiff_term_a = m->stiff_term_a;
     t->adc_sample_count = current.total_samples;
     t->adc_raw_mean = current.adc_raw_mean;
     t->adc_voltage_mean = current.adc_voltage_mean;
@@ -1794,6 +2042,20 @@ static void handle_motor_command(motor_t *m, char *command)
         portEXIT_CRITICAL(&g_state_lock);
         reply("ACK,SPI,%.6f,%.6f\n",kp,ki); return;
     }
+    if (strcmp(command,"HOLDK")==0) {   /* HOLDK (read) | HOLDK,K,D (K = 0: off) */
+        char *a=strtok(NULL,","), *b=a ? strtok(NULL,",") : NULL;
+        if (a) {
+            float k,d;
+            if (!control_parse_float(a,&k) || !control_parse_float(b,&d) || k<0 || k>STIFF_K_MAX_A_RAD ||
+                d<0 || d>STIFF_D_MAX_A_S_RAD || strtok(NULL,",")) {
+                reply("ERR,HOLDK,expected_0_le_K_le_20_and_0_le_D_le_2\n"); return;
+            }
+            portENTER_CRITICAL(&g_state_lock);
+            m->stiff_k_a_rad=k; m->stiff_d_a_s_rad=d;
+            portEXIT_CRITICAL(&g_state_lock);
+        }
+        reply("ACK,HOLDK,%.4f,%.4f\n",m->stiff_k_a_rad,m->stiff_d_a_s_rad); return;
+    }
     if (strcmp(command,"ILIMIT")==0) {
         float cap; char *value=strtok(NULL,",");
         if (!control_parse_float(value,&cap) || cap<=0 || cap>PI_REFERENCE_MAX_A || strtok(NULL,",")) {
@@ -1972,7 +2234,7 @@ static void multi_print_motor(const telemetry_t *t)
 /* Settings of one motor, round-robin at ~3 Hz per motor in MULTI mode. */
 static void multi_print_config(int motor, const telemetry_t *t)
 {
-    printf("CFG,M%d,%s,%.4f,%.4f,%.3f,%.3f,%.6f,%.6f,%.4f,%.4f,%.4f,%.4f,%.4f,%.5f,%d,%d,%.2f,%.4f,%.4f,%.4f,%.4f,%d,%d,%.4f,%.4f,%d,%.2f,%.2f,%.0f,%.1f,%.0f\n",
+    printf("CFG,M%d,%s,%.4f,%.4f,%.3f,%.3f,%.6f,%.6f,%.4f,%.4f,%.4f,%.4f,%.4f,%.5f,%d,%d,%.2f,%.4f,%.4f,%.4f,%.4f,%d,%d,%.4f,%.4f,%d,%.2f,%.2f,%.0f,%.1f,%.0f,%.3f,%.3f\n",
            motor + 1, k_motor_names[motor], t->pid_kp, t->pid_ki,
            t->pid_output_min_percent, t->pid_output_max_percent,
            t->speed.kp, t->speed.ki, t->speed.current_limit_a,
@@ -1981,7 +2243,7 @@ static void multi_print_config(int motor, const telemetry_t *t)
            t->hold_brake ? 1 : 0, t->friction_pwm, t->gravity_a, t->gravity_offset_rad,
            t->friction_ic_a, t->friction_is_a, t->fmap_bins[0], t->fmap_bins[1],
            t->gravity2_a, t->gravity2_offset_rad, t->gravity2_motor + 1, t->gravity2_coupling,
-           t->fricb_start, t->fricb_ramp_ms, t->dither_pct, t->dither_hz);
+           t->fricb_start, t->fricb_ramp_ms, t->dither_pct, t->dither_hz, t->stiff_k, t->stiff_d);
 }
 
 static void print_info(void)
@@ -2026,6 +2288,13 @@ typedef struct {
     uint16_t version, size;
     float rad[MOTOR_COUNT];
 } persist_pose_t;
+
+/* "stiff": HOLDK of the 3 motors, a blob of its own so the cfg_m* blobs saved
+ * before 29-nov stay valid. */
+typedef struct {
+    uint16_t version, size;
+    float k[MOTOR_COUNT], d[MOTOR_COUNT];
+} persist_stiff_t;
 
 static bool g_nvs_ready;
 static const char *const k_nvs_cfg_key[MOTOR_COUNT] = {"cfg_m1", "cfg_m2", "cfg_m3"};
@@ -2173,6 +2442,16 @@ static void nvs_load_at_boot(void)
         }
     }
     printf("NVS,CONFIG,%s,mask=0x%X\n", loaded ? "LOADED" : "NONE", loaded);
+    persist_stiff_t st;
+    if (nvs_read_blob("stiff", &st, sizeof st) && st.version == PERSIST_VERSION && st.size == sizeof st) {
+        for (int i = 0; i < MOTOR_COUNT; ++i)
+            if (isfinite(st.k[i]) && isfinite(st.d[i]) && st.k[i] >= 0 && st.k[i] <= STIFF_K_MAX_A_RAD &&
+                st.d[i] >= 0 && st.d[i] <= STIFF_D_MAX_A_S_RAD) {
+                g_motors[i].stiff_k_a_rad = st.k[i]; g_motors[i].stiff_d_a_s_rad = st.d[i];
+            }
+        printf("NVS,HOLDK,LOADED,%.3f/%.3f,%.3f/%.3f,%.3f/%.3f\n", g_motors[0].stiff_k_a_rad, g_motors[0].stiff_d_a_s_rad,
+               g_motors[1].stiff_k_a_rad, g_motors[1].stiff_d_a_s_rad, g_motors[2].stiff_k_a_rad, g_motors[2].stiff_d_a_s_rad);
+    }
     persist_pose_t pose;
     if (nvs_read_blob("pose", &pose, sizeof pose) && pose.version == PERSIST_VERSION && pose.size == sizeof pose) {
         for (int i = 0; i < MOTOR_COUNT; ++i) {
@@ -2182,6 +2461,20 @@ static void nvs_load_at_boot(void)
     } else {
         puts("NVS,POSE,NONE");
     }
+}
+
+/* LEG,REPOSE: the boot pose again, without a reset. Caller checked: disarmed and stopped.
+ * Returns -1 if no pose is saved. */
+static int leg_pose_restore(void)
+{
+    persist_pose_t pose;
+    if (!g_nvs_ready || !nvs_read_blob("pose", &pose, sizeof pose) || pose.version != PERSIST_VERSION || pose.size != sizeof pose) return -1;
+    for (int i = 0; i < MOTOR_COUNT; ++i) {
+        if (isfinite(pose.rad[i]) && fabs(pose.rad[i]) < 10) encoder_set_position(i, pose.rad[i]);
+        g_motors[i].position_reference_set = false;
+    }
+    nvs_print_pose("NVS,POSE,APPLIED", &pose);
+    return 0;
 }
 
 /* NVS,SAVE | NVS,POSE | NVS,POSE,CLEAR | NVS,ERASE | NVS,STATUS */
@@ -2213,6 +2506,10 @@ static void nvs_command(char *action)
             esp_err_t e = nvs_write_blob(key, &p, sizeof p);
             if (e != ESP_OK) { printf("ERR,NVS,SAVE,M%d,%s\n", i + 1, esp_err_to_name(e)); return; }
         }
+        persist_stiff_t st = {.version = PERSIST_VERSION, .size = sizeof(persist_stiff_t)};
+        for (int i = 0; i < MOTOR_COUNT; ++i) { st.k[i] = g_motors[i].stiff_k_a_rad; st.d[i] = g_motors[i].stiff_d_a_s_rad; }
+        esp_err_t e = nvs_write_blob("stiff", &st, sizeof st);
+        if (e != ESP_OK) { printf("ERR,NVS,SAVE,HOLDK,%s\n", esp_err_to_name(e)); return; }
         puts("ACK,NVS,SAVE,M1,M2,M3");
     } else if (strcmp(action, "POSE") == 0 && !arg) {
         persist_pose_t pose = {.version = PERSIST_VERSION, .size = sizeof(persist_pose_t)};
@@ -2269,6 +2566,10 @@ static void handle_serial_command(char *line)
             nvs_command(strtok(NULL, ","));
             return;
         }
+        if (strcmp(first, "LEG") == 0) {
+            leg_serial_command();
+            return;
+        }
 #endif
         if (strcmp(first, "STOP") == 0) {
 #ifdef ESP_PLATFORM
@@ -2299,8 +2600,11 @@ static void handle_serial_command(char *line)
                 g_telemetry_mode = TELEMETRY_LEGACY;
                 printf("ACK,TEL,LEGACY\n");
                 processing_print_header();
+            } else if (mode && strcmp(mode, "OFF") == 0) {
+                g_telemetry_mode = TELEMETRY_OFF;
+                printf("ACK,TEL,OFF\n");
             } else {
-                printf("ERR,TEL,expected_LEGACY_or_MULTI\n");
+                printf("ERR,TEL,expected_LEGACY_MULTI_or_OFF\n");
             }
             return;
         }
@@ -2486,6 +2790,11 @@ void app_main(void)
         bool position_fault[MOTOR_COUNT], speed_fault[MOTOR_COUNT], drv_fault[MOTOR_COUNT];
         current_status_t fault[MOTOR_COUNT];
         xSemaphoreTake(g_motor_lock, portMAX_DELAY);
+#ifdef ESP_PLATFORM
+        /* Heartbeat of a leg armed over USB: works even without a CAN bus (the CAN
+         * task checks it too when CAN is running). */
+        if (g_arm_source == LEG_SRC_SERIAL) leg_check_timeout(esp_timer_get_time());
+#endif
         for (int i = 0; i < MOTOR_COUNT; ++i) {
             motor_t *m = &g_motors[i];
             position_fault[i] = m->pending_position_fault; m->pending_position_fault = false;
@@ -2506,7 +2815,9 @@ void app_main(void)
         }
 
         ++slow_divider;
-        if (g_telemetry_mode == TELEMETRY_LEGACY) {
+        if (g_telemetry_mode == TELEMETRY_OFF) {
+            slow_divider = 0;
+        } else if (g_telemetry_mode == TELEMETRY_LEGACY) {
             telemetry_snapshot(g_selected, &telemetry);
             processing_print_telemetry(&telemetry);
             if (slow_divider >= 10) {

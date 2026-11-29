@@ -1,0 +1,28 @@
+# Pararse lento con la tibia más hacia el chasis (pie a 152 mm de la coxa en vez de 155).
+# Mismos tiempos en las 4 patas (si una pata tiene otros tiempos se desfasa de las demás).
+# Final: pie en (152, 0, -20); fémur -1,12 rad, tibia 1,66 rad. Al tocar el suelo la tibia llega a 1,71 rad (tope medido ~1,75).
+# Validada: 45 s, 0,22 rad/s max. Columnas: pata t(s) x y z P (marco de la pata, mm).
+1  8    216 0  -23  P
+1  6    205 0    6  P
+1  8    160 0    1  P
+1  6    152 0   -3  P
+1  14   152 0  -20  P
+1  3    152 0  -20  P
+2  8    216 0  -23  P
+2  6    205 0    6  P
+2  8    160 0    1  P
+2  6    152 0   -3  P
+2  14   152 0  -20  P
+2  3    152 0  -20  P
+3  8    216 0  -23  P
+3  6    205 0    6  P
+3  8    160 0    1  P
+3  6    152 0   -3  P
+3  14   152 0  -20  P
+3  3    152 0  -20  P
+4  8    216 0  -23  P
+4  6    205 0    6  P
+4  8    160 0    1  P
+4  6    152 0   -3  P
+4  14   152 0  -20  P
+4  3    152 0  -20  P

@@ -17,3 +17,13 @@ typedef struct {
 
 /* Arranca en modo ESCUCHA y atiende los comandos del monitor serie. No retorna. */
 void prueba_can_ejecutar(const prueba_can_cfg_t *cfg);
+
+/* Maestra: servicios del bus para robot_mov.c (secuencias). id = ID de pata, 1..6. */
+bool maestra_bus_normal(void);
+void maestra_latido(void);                          /* ESTADO a las patas armadas si toca (cada 100 ms) */
+bool maestra_armada(int id);                        /* armada por la maestra y sin ID repetido */
+bool maestra_leer(int id, float q[3]);              /* ESTADO ahora mismo: angulos de encoder (rad) */
+/* Un punto SEGUIR. Devuelve 0 si la pata lo acepto (med = angulos medidos), 1 RECHAZADA
+ * (*motivo = LEG_CAN_REASON_*), 2 DESARMADA, -1 sin respuesta. */
+int maestra_seguir(int id, const float q[3], uint8_t ms, float med[3], uint8_t *motivo);
+const char *maestra_motivo(uint8_t motivo);

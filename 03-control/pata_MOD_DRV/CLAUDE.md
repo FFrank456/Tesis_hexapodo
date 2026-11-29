@@ -40,8 +40,9 @@ Reporte completo del estado del control: `docs/reporte_control_cascada.md`.
 - **Corriente**, 1 kHz: PI en `current_pi.h`. ADC DMA 3 canales × 64 kS/s, bloques de 1 ms (`current_sense.c`). PWM MCPWM a 10 kHz.
 - **Velocidad**, 100 Hz: PI en `speed_pi.h`. Velocidad del encoder (PCNT) en ventana de 20 ms. El retardo total del lazo es ~19 ms.
 - **Posición**, 50 Hz: PI en `position_pi.h`, usado solo como P. Trayectoria con vmax y aceleración (PLIMIT). Estados TRACK / REVERSING / ARRIVING / HOLD. Al entrar en la tolerancia sostiene con freno o con la gravedad; vuelve a corregir si el error pasa de 2 × tolerancia.
+- **Seguimiento de trayectoria (CAN SEGUIR, 27-nov):** la maestra manda un punto de las 3 articulaciones a 50 Hz (`leg_can_follow`). Sin reiniciar los lazos, la referencia avanza a la velocidad de avance (sacada de dos puntos seguidos y los instantes de la maestra) y esa velocidad se suma a la salida del lazo de posición (`following` y `feedforward_rad_s` en `position_pi.h`). Mientras la trayectoria se mueve no hay banda de llegada ni envolvente de frenado. Sin puntos durante 100 ms sostiene el último como un IR_A. Detalles y secuencias del robot en `../prueba_can/README.md`.
 - **Compensaciones**, sumadas con signo a la referencia de corriente en `cascade_current()`:
-  - `friction_feedforward()`: FRICI, FRICB y FMAP;
+  - `friction_feedforward()`: FRICI, FRICB y FMAP. Al bajar con la gravedad a favor, el empujón anula la corriente de sostén, el motor queda suelto 20–170 ms y el fémur cae hasta que la gravedad lo vuelve a sostener. La corrección "empujón menos gravedad" se flasheó el 28-nov y se **retiró** el mismo día a pedido del usuario; sigue como variante `empujon_neto` en `../dashboard_ik_pata1/experimento_bajada.py`;
   - `gravity_hold_a()`: GRAV y GRAV2.
 - **Protecciones:**
   - un bloque de corriente sigue siendo válido con hasta 32 de 64 muestras saturadas;
@@ -70,6 +71,10 @@ Reporte completo del estado del control: `docs/reporte_control_cascada.md`.
 | `NVS,POSE` · `NVS,POSE,CLEAR` | Guarda o borra la **pose de arranque**: los ángulos actuales, que el encoder toma al encender |
 | `CAN,ID,n` · `CAN,ID` · `CAN,STATUS` | Asigna el ID de pata (1–6; se guarda en NVS y `NVS,ERASE` no lo borra) / lo muestra / estado del bus. Sin ID la placa no atiende órdenes CAN, solo PARO |
 | `NVS,STATUS` · `NVS,ERASE` | Qué hay guardado / borrar todo (al reiniciar vuelven los valores de fábrica) |
+| `LEG,ARM` · `LEG,DISARM` · `LEG,STATUS` · `LEG,ZERO,mask` · `LEG,GOTO,mask,c,f,t` · `LEG,FOLLOW,c,f,t,ms` | (28-nov) Las órdenes CAN por USB, para `03-control/robot_control`. Mismas funciones que el CAN. Armada por USB: latido de 0,5 s con cualquier `LEG`, el CAN no la mueve y un BUS_OFF no la suelta. Respuestas `LEG,ACK/REJ/ST` |
+| `HOLDK,K,D` · `HOLDK` | (29-nov) Sostén rígido en POSITION: a la referencia de corriente se suma, con signo, K·(referencia − posición) − D·velocidad (K en A eq./rad, D en A eq./(rad/s), hasta 20 y 2; K = 0 lo apaga). Empuja de vuelta enseguida y en los dos sentidos; antes el lazo de velocidad solo acumulaba corriente despacio y en el sentido del movimiento, y la pata se movía con la mano. Se guarda con `NVS,SAVE` en el blob `stiff` (aparte de `cfg_m*`). Aparece al final de la línea `CFG`. Con K = 6, D = 0,2 rebotó y saltó nFAULT (patas 1 y 3): desde entonces no actúa dentro de la tolerancia de posición, el amortiguador ignora velocidades < 0,15 rad/s (ruido del encoder) y el término pasa por un filtro de 20 ms. Las 4 patas (29-nov, tras nFAULT transitorios con 12 motores cargados): K = 2, D = 0,1 e ILIMIT 0,6 A en coxa, fémur y tibia |
+| `LEG,REPOSE` | (29-nov) Desarmada y con los motores parados: aplica a los encoders la pose de arranque guardada (`NVS,POSE`), como al encender. `LEG,REJ,REPOSE,5` armada por CAN, `,4` motor en marcha, `,nopose` sin pose guardada |
+| `TEL,OFF` | Sin telemetría continua (solo respuestas y errores) |
 
 La línea `CFG,Mx,...`, unas 3 veces por segundo, trae todos los parámetros. El dashboard la interpreta en `handleCfg`.
 
@@ -118,7 +123,7 @@ La línea `CFG,Mx,...`, unas 3 veces por segundo, trae todos los parámetros. El
 
 ## Pendiente (en orden)
 
-1. Correr los tests en PC (en este PC no hay gcc; `test_main_host.c` tiene el test nuevo de vibración del encoder sin correr).
+1. Correr los tests en PC (en este PC no hay gcc; `test_main_host.c` tiene el test nuevo de vibración del encoder sin correr, y `test_position_pi.c` el del seguimiento SEGUIR, solo revisado con `xtensa-esp32-elf-gcc -fsyntax-only`).
 2. ~~Calibrar gravedad~~ **Descartado el 14-nov** tras 5 intentos: con los bujes de PLA la fricción (0.06–0.11 A) es del tamaño de la gravedad y tapa la medida. Se queda la gravedad vieja (fémur `GRAV,0.0932,-2.7533`, tibia la de la identificación), que es la que dio 8/8 en el fémur. Retomarlo después de cambiar a rodamientos (punto 6), igual que el mapa de fricción.
 3. Repetir la coxa en su rango amplio (antes salió de rango por el disparo al soltarse; ya corregido).
 4. ~~Guardar ganancias y compensaciones en NVS~~ **Hecho el 21-nov** (`NVS,SAVE`, botón *Guardar en la placa*); se cargan solas al arrancar (línea `NVS,CONFIG,LOADED,mask=0x7`). El cero no se puede guardar tal cual, porque el encoder es incremental: se guarda la **pose de arranque** (`NVS,POSE`, botón *Guardar pose de arranque*). Al encender, el encoder empieza en esos ángulos, así que la pata tiene que estar en esa misma pose de reposo. Su precisión depende de que la pose sea repetible; la solución de fondo es un *homing* contra un tope mecánico. Guardado el 21-nov en la placa de COM6: las 3 configuraciones y la pose de arranque coxa 0, fémur +1.0098 (colgando) y tibia 0. Comprobado con un reinicio: el fémur arranca en +1.0098 y las ganancias vuelven.

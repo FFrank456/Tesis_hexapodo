@@ -1,0 +1,795 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Control del hexápodo</title>
+<style>
+:root { --bg:#f5f6f8; --panel:#ffffff; --panel2:#f2f4f7; --line:#e2e5ea; --text:#1b2330; --muted:#6a7483; --accent:#0b6bcb; --ok:#1e9a57; --warn:#c7860a; --err:#d23f3f; --shadow:0 1px 2px rgba(16,24,40,.05),0 2px 8px rgba(16,24,40,.04); }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--text); font:14px/1.4 "Segoe UI",system-ui,sans-serif; }
+header { position:sticky; top:0; z-index:3; background:rgba(255,255,255,.92); backdrop-filter:blur(8px); box-shadow:0 1px 0 var(--line); display:flex; flex-wrap:wrap; gap:10px; align-items:center; padding:10px 16px; border-bottom:1px solid var(--line); }
+h1 { font-size:20px; margin:0; font-weight:600; } h2 { font-size:15px; margin:0 0 8px; } h3 { font-size:13px; margin:10px 0 6px; color:var(--muted); font-weight:600; }
+button,input,select,textarea { font:inherit; color:var(--text); background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:6px 10px; }
+button { cursor:pointer; } button:disabled,input:disabled,select:disabled { opacity:.45; cursor:default; }
+button:hover:not(:disabled) { border-color:var(--accent); }
+button.primary,button.on { background:var(--accent); border-color:var(--accent); color:#fff; } button.go { background:var(--ok); border-color:var(--ok); color:#fff; font-weight:600; }
+button.stop { background:var(--err); border-color:#b32f2f; color:#fff; font-weight:700; font-size:16px; padding:8px 22px; margin-left:auto; }
+textarea { width:100%; font:13px/1.45 Consolas,monospace; resize:vertical; }
+.chip { font-size:12px; padding:3px 10px; border-radius:12px; background:var(--panel2); color:var(--muted); border:1px solid var(--line); }
+.chip.ok { color:#0f5132; background:#d9f2e3; border-color:#b5e3c8; } .chip.warn { color:#7a4f00; background:#fdf0d5; border-color:#f3d79c; } .chip.err { color:#fff; background:var(--err); border-color:var(--err); }
+main { padding:12px 16px 24px; display:grid; gap:12px; }
+.card { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:14px; min-width:0; box-shadow:var(--shadow); }
+.row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+.grid { display:grid; grid-template-columns:minmax(0,3fr) minmax(0,2fr); gap:12px; }
+.grid2 { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+@media (max-width:1000px) { .grid,.grid2 { grid-template-columns:minmax(0,1fr); } }
+.legs { display:grid; grid-template-columns:repeat(auto-fit,minmax(255px,1fr)); gap:10px; }
+canvas { width:100%; display:block; background:var(--panel2); border-radius:6px; }
+#top { height:420px; } #side { height:250px; } #seg { height:230px; }
+#visor3d { display:block; width:100%; height:calc(100dvh - 150px); min-height:420px; border:1px solid var(--line); border-radius:8px; }
+.leg.sel { border-color:var(--accent); } .leg b { font-size:15px; }
+.hint { color:var(--muted); font-size:12px; }
+.kv { display:grid; grid-template-columns:auto 1fr 1fr 1fr; gap:2px 8px; font-size:12px; font-variant-numeric:tabular-nums; margin:6px 0; }
+.kv span { text-align:right; } .kv span:nth-child(4n+1) { text-align:left; color:var(--muted); }
+.mini input { width:68px; padding:4px 6px; } .mini select { padding:4px 6px; } .mini button { padding:4px 9px; }
+.notice { background:#fff7e6; border:1px solid #f3d79c; color:#7a4f00; padding:8px 12px; border-radius:8px; }
+.big { display:flex; flex-wrap:wrap; gap:18px; } .big div b { display:block; font-size:20px; font-variant-numeric:tabular-nums; }
+.bar { height:8px; background:var(--panel2); border-radius:4px; overflow:hidden; } .bar i { display:block; height:100%; width:0; background:var(--accent); }
+#log { height:300px; overflow:auto; font:12px/1.35 Consolas,monospace; background:var(--panel2); border-radius:6px; padding:6px 8px; white-space:pre-wrap; }
+.l-err { color:var(--err); } .l-tx { color:var(--accent); } .l-warn { color:var(--warn); } .l-ok { color:var(--ok); }
+table { border-collapse:collapse; width:100%; font-size:13px; } th,td { text-align:left; padding:4px 8px; border-bottom:1px solid var(--line); } th { color:var(--muted); font-weight:500; }
+.modo { display:grid; grid-template-columns:1fr 1fr; gap:12px; } .modo .card { cursor:pointer; } .modo .card.on { border-color:var(--accent); background:#eef5fd; }
+[hidden] { display:none !important; }
+/* gemelo digital y desempeño (28-nov) */
+.gem { position:relative; height:520px; border-radius:8px; overflow:hidden; border:1px solid var(--line); }
+.gem canvas { position:absolute; inset:0; width:100%; height:100%; border-radius:0; background:transparent; }
+.gem .barra { position:absolute; top:8px; left:8px; right:8px; display:flex; gap:6px; flex-wrap:wrap; align-items:center; pointer-events:none; }
+.gem .barra > * { pointer-events:auto; }
+.seg { display:inline-flex; border:1px solid var(--line); border-radius:8px; overflow:hidden; background:rgba(255,255,255,.9); box-shadow:var(--shadow); }
+.seg button { border:0; border-radius:0; background:transparent; padding:5px 11px; font-size:13px; }
+.seg button.on { background:var(--accent); color:#fff; }
+.seg .lbl { padding:5px 9px; color:var(--muted); font-size:12px; align-self:center; }
+.gem .pie { position:absolute; left:10px; bottom:8px; color:var(--muted); font-size:11px; pointer-events:none; }
+.kin table { font-size:12.5px; font-variant-numeric:tabular-nums; } .kin td,.kin th { padding:3px 6px; } .kin td.n { text-align:right; }
+.kin .lim { height:6px; background:var(--panel2); border-radius:3px; position:relative; min-width:80px; }
+.kin .lim i { position:absolute; top:-2px; width:3px; height:10px; background:var(--accent); border-radius:2px; }
+.graf { display:grid; grid-template-columns:repeat(auto-fit,minmax(420px,1fr)); gap:12px; }
+.gcard { background:#fbfbf8; border:1px solid #e1e0d9; box-shadow:var(--shadow); border-radius:10px; padding:6px 8px 4px; color:#0b0b0b; position:relative; }
+.gcard canvas { height:220px; background:#fbfbf8; border-radius:4px; }
+.gcard .png { position:absolute; bottom:6px; right:10px; font-size:11px; padding:1px 7px; background:#fff; color:#333; border-color:#ccc; opacity:.8; }
+.met table { font-size:12.5px; font-variant-numeric:tabular-nums; } .met td.n { text-align:right; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Control del hexápodo</h1>
+  <span class="chip" id="cModo">Sin conexión</span><span class="chip" id="cLegs">Patas: 0</span><span class="chip" id="cSeq">Secuencia: —</span>
+  <button class="stop" id="paro" title="PARO (Esc): suelta todos los motores">PARO</button>
+</header>
+<main>
+  <div class="notice" id="noserial" hidden>Este navegador no tiene Web Serial. Abre la página en Chrome o Edge (sin perfil administrado).</div>
+  <nav class="row" id="tabs"><button data-t="con" class="on">Conexión</button><button data-t="patas">Patas</button><button data-t="sec">Secuencias</button><button data-t="des">Desempeño</button><button data-t="vista3d">Vista 3D</button><button data-t="sig">Signos</button><button data-t="cons">Consola</button></nav>
+
+  <!-- ===== Conexion ===== -->
+  <section data-p="con">
+    <div class="modo" style="grid-template-columns:1fr">
+      <div class="card" id="mUSB"><h2>USB directo a cada pata</h2><div class="hint">Un cable USB por pata (hub alimentado). La página calcula todo y habla con cada MOD_DRV. No usa el bus CAN. Necesita el firmware pata_MOD_DRV del 28-nov (órdenes LEG,…).</div></div>
+      <div class="card" id="mMAE" hidden><h2>Por la maestra (CAN)</h2><div class="hint">Un solo cable a la ESP32-S3 (COM4). La página calcula todo y la maestra reparte por CAN y manda el latido. Necesita la maestra del 28-nov (órdenes s y q).</div></div>
+    </div>
+    <div class="card" style="margin-top:12px">
+      <div class="row" id="rowUSB" hidden><button class="primary" id="addUSB">Agregar pata (USB)</button><span class="hint">Pulsa una vez por pata y elige su puerto (CP210x). La placa dice qué ID tiene.</span></div>
+      <div class="row" id="rowMAE" hidden><button class="primary" id="conMAE">Conectar maestra</button><button id="scan">Escanear bus</button></div>
+      <div class="row" style="margin-top:8px"><button id="descon">Desconectar todo</button><span class="hint" id="conDesc">Elige un modo arriba.</span></div>
+      <h3>Patas</h3>
+      <table><thead><tr><th>ID</th><th>Posición</th><th>Estado</th><th>Coxa / Fémur / Tibia (rad)</th><th>Lecturas/s</th></tr></thead><tbody id="tb"></tbody></table>
+    </div>
+  </section>
+
+  <!-- ===== Patas ===== -->
+  <section data-p="patas" hidden>
+    <div class="grid">
+      <div class="card"><div class="row" style="margin-bottom:8px"><h2 style="margin:0">Gemelo digital</h2><span class="hint" id="gemFuente"></span><button id="gemPng" style="margin-left:auto">Guardar imagen</button></div>
+        <div class="gem" id="gem">
+          <canvas id="gemGL"></canvas><canvas id="gemOV"></canvas>
+          <div class="barra">
+            <div class="seg" id="selPata"><span class="lbl">Pata</span></div>
+            <div class="seg" id="vistas"><button data-v="iso" class="on">3D</button><button data-v="superior">Superior</button><button data-v="frente">Frente</button><button data-v="lado">Lado</button></div>
+            <div class="seg" id="capas"><button data-o="fantasma" class="on" title="Consigna (fantasma azul)">Consigna</button><button data-o="ejes" class="on" title="Ejes del robot y de la pata elegida">Ejes</button><button data-o="suelo" class="on">Suelo</button><button data-o="rotulos" class="on">Rótulos</button></div>
+          </div>
+          <div class="pie">Arrastra: girar · Shift o clic derecho: desplazar · Rueda: acercar · Doble clic: inicio · Clic en una pata: elegirla. Malla en azul = pata elegida; fantasma = consigna; ⊗ = inoperativa.</div>
+        </div></div>
+      <div style="display:grid; gap:12px; align-content:start">
+        <div class="card kin"><h2 id="kinT">Cinemática</h2><div id="kin"></div></div>
+        <div class="card"><h2>Cuatro patas</h2>
+          <div class="hint">Marcha de arrastre (crawl, una pata en el aire cada vez): antes de levantar cada pata el cuerpo se desplaza hasta dejar el centro a «margen» mm dentro del triángulo de las otras tres. Orden de vuelo 3 → 1 → 4 → 2 (trasera izq., delantera izq., trasera der., delantera der.). Valores por defecto (29-nov, tibia ±1 rad): pie a 185 mm, cuerpo a 60 mm, paso 24 mm, elevación 50 mm, margen 15 mm; fémur −0,73…+0,35 rad, tibia −0,19…+0,99 rad; 2 ciclos en 104 s, avanza 48 mm. (Con elevación 20 / paso 32 / pie 175 / cuerpo 75 avanza más pero mueve menos las articulaciones.)</div>
+          <div class="row mini" style="margin:6px 0">
+            <label class="hint">Pie desde la coxa <input id="mR" type="number" value="185" step="5"> mm</label>
+            <label class="hint">Cuerpo sobre el pie <input id="mA" type="number" value="60" step="5"> mm</label>
+            <label class="hint">Paso <input id="mS" type="number" value="24" step="2"> mm</label>
+            <label class="hint">Elevación <input id="mH" type="number" value="50" step="2"> mm</label>
+            <label class="hint">Margen <input id="mM" type="number" value="15" step="1"> mm</label>
+            <label class="hint">Ciclos <input id="mN" type="number" value="2" min="1" max="10" step="1"></label>
+            <label class="hint">Cambio <input id="mTc" type="number" value="4" min="1" step="0.5"> s</label>
+            <label class="hint">Vuelo <input id="mTv" type="number" value="8" min="1" step="0.5"> s</label>
+          </div>
+          <div class="row"><button id="simMarcha">Simular marcha</button><button class="go" id="runMarcha">Ejecutar marcha</button><span id="estadoMarcha" class="hint" role="status"></span></div><div class="row"><button id="armAll">Armar las conectadas</button><button id="disAll">Desarmar todas</button><button id="ceroAll" disabled>Cero de los 12 encoders</button><button id="reposeAll" disabled title="Los encoders de las 4 patas vuelven a su pose de arranque guardada">Reiniciar los 4 encoders</button></div>
+          <div id="estadoCero" class="hint" role="status">El cero global requiere las cuatro patas conectadas y desarmadas.</div>
+          <div class="hint" style="margin-top:6px">No armes una pata con nFAULT: rechazará los movimientos y abortará las secuencias. Esc o PARO sueltan los motores (el fémur cae).</div></div>
+      </div>
+    </div>
+    <div class="legs" id="legs" style="margin-top:12px"></div>
+  </section>
+
+  <!-- ===== Secuencias ===== -->
+  <section data-p="sec" hidden>
+    <div class="grid2">
+      <div class="card"><h2>Por pata</h2>
+        <div class="hint">Una línea por punto: <b>pata t x y z marco</b>. t = segundos para llegar desde el punto anterior de ESA pata; x y z en mm; marco <b>P</b> = de la pata (origen en su coxa: x hacia fuera, y de lado, z arriba) o <b>C</b> = del cuerpo (origen en el centro del robot a la altura de las coxas: x al frente (patas 1 y 2), y a la izquierda del robot (lado de las patas 1 y 3), z arriba). Todas las patas empiezan a la vez; el primer tramo sale de su pose actual. # = comentario.</div>
+        <textarea id="sP" rows="12" spellcheck="false" style="margin-top:8px"># Pata 1: bajar, adelantar el pie y volver
+1  3   182 0 -75   P
+1  4   182 20 -72  P
+1  4   182 0 -75   P
+# Pata 4 a la vez: estirar y subir el pie
+4  3   182 0 -75   P
+4  4   195 0 -45   P
+4  4   182 0 -75   P</textarea>
+        <div class="row" style="margin-top:8px"><button id="vP">Validar</button><button id="simP">Previsualizar</button><button class="go" id="runP">Ejecutar</button></div>
+      </div>
+      <div class="card"><h2>Del cuerpo (pies fijos)</h2>
+        <div class="hint">Una línea por pose: <b>t x y altura alabeo cabeceo giro</b> (s, mm, grados). Los pies quedan fijos sobre el círculo de radio dado y el cuerpo se mueve. Se mueven las patas armadas.</div>
+        <div class="row mini" style="margin:6px 0"><label class="hint">Radio (mm) <input id="radio" type="number" value="182" step="2"></label><button id="demo">Cargar ejemplo lento</button></div>
+        <textarea id="sC" rows="10" spellcheck="false"></textarea>
+        <div class="row" style="margin-top:8px"><button id="vC">Validar</button><button id="simC">Previsualizar</button><button class="go" id="runC">Ejecutar</button></div>
+      </div>
+    </div>
+    <div class="grid" style="margin-top:12px">
+      <div class="card"><h2>Estado</h2>
+        <div class="bar"><i id="sBar"></i></div>
+        <div class="big" style="margin-top:8px"><div><span class="hint">Estado</span><b id="sEst">—</b></div><div><span class="hint">Tiempo</span><b id="sT">—</b></div><div><span class="hint">Patas</span><b id="sN">—</b></div></div>
+        <p id="sRes" class="hint"></p>
+        <div class="row"><button id="stop">Detener (las patas sostienen el último punto)</button><button id="csv">Descargar CSV</button></div>
+        <table style="margin-top:8px"><thead><tr><th>Pata</th><th>Error máx. coxa / fémur / tibia (rad)</th><th>Puntos</th></tr></thead><tbody id="sTb"></tbody></table>
+      </div>
+      <div class="card"><h2 id="segT">Seguimiento</h2><canvas id="seg"></canvas><div class="hint">Pata elegida: medida (llena) y consigna (discontinua), últimos 20 s. Coxa azul, fémur violeta, tibia verde.</div></div>
+    </div>
+  </section>
+
+  <!-- ===== Desempeño ===== -->
+  <section data-p="des" hidden>
+    <div class="card"><div class="row">
+      <h2 style="margin:0">Desempeño</h2>
+      <div class="seg" id="selPataD"><span class="lbl">Pata</span></div>
+      <div class="seg" id="ventana"><span class="lbl">Ventana</span><button data-w="10">10 s</button><button data-w="20" class="on">20 s</button><button data-w="60">60 s</button><button data-w="180">180 s</button></div>
+      <button id="dPausa">Pausar</button><button id="dBorrar">Borrar</button>
+      <button class="primary" id="dLamina" style="margin-left:auto">Lámina PNG (todas)</button><button id="dCSV">CSV de la pata</button><button id="dMet">CSV de métricas</button>
+    </div>
+    <div class="hint" style="margin-top:6px">Medida en línea llena y consigna en discontinua. Por USB cada pata manda su telemetría a 100 Hz (TEL,MULTI): ángulos, velocidad, corriente y PWM de cada motor. La consigna articular es la que usa la pata (su lazo de posición); el pie se calcula con la cinemática CAD. Pasa el ratón para leer los valores; el cursor es común a todas las gráficas.</div></div>
+    <div class="card met" style="margin-top:12px"><h2 id="metT">Métricas</h2><div id="met"></div></div>
+    <div class="graf" id="graf" style="margin-top:12px"></div>
+  </section>
+
+  <section data-p="vista3d" hidden>
+    <iframe id="visor3d" title="Gemelo digital de la pata 1" data-src="../dashboard_ik_pata1/web/pata_ik_3d.html?integrado=1" allow="serial 'none'"></iframe>
+  </section>
+
+  <!-- ===== Signos ===== -->
+  <section data-p="sig" class="card" hidden>
+    <h2>Signo del encoder de cada pata</h2>
+    <div class="hint">Respecto de la pata 1 (la del modelo). −1 = esa articulación lee al revés: al subir baja, o la coxa gira al revés. La página los usa en la inversa, las secuencias y el dibujo. Se guardan en este navegador. Comprueba moviendo cada articulación a mano y mirando la vista lateral.</div>
+    <table style="margin-top:8px; max-width:560px"><thead><tr><th>Pata</th><th>Coxa</th><th>Fémur</th><th>Tibia</th></tr></thead><tbody id="sgTb"></tbody></table>
+    <div class="row" style="margin-top:8px"><button class="primary" id="sgSave">Guardar</button><button id="sgDef">Valores medidos el 27-nov</button></div>
+  </section>
+
+  <!-- ===== Consola ===== -->
+  <section data-p="cons" class="card" hidden>
+    <div id="log"></div>
+    <div class="row" style="margin-top:8px"><select id="cmdTo"></select><input id="cmd" style="flex:1; min-width:200px" placeholder="Orden directa (USB: LEG,STATUS · INFO · DIAG; maestra: p3 e · escanear · h)" autocomplete="off"><button id="cmdSend">Enviar</button></div>
+  </section>
+</main>
+<script src="../dashboard_ik_pata1/web/geometria_pata1.js?v=20261129c"></script>
+<script src="../dashboard_ik_pata1/web/cinematica_cad.js?v=20261129c"></script>
+<script src="../dashboard_ik_pata1/web/mallas_pata1.js?v=20261129c"></script>
+<script src="../dashboard_ik_pata1/web/visor3d.js?v=20261129c"></script>
+<script src="../dashboard_ik_pata1/web/graficas.js?v=20261129c"></script>
+<script src="gemelo_robot.js?v=20261129c"></script>
+<script src="cinematica.js?v=20261129c"></script>
+<script src="enlaces.js?v=20261129c"></script>
+<script src="gemelo3d.js?v=20261129c"></script>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id), N = 6;
+/* Geometria: pata del CAD (geometria_pata1.js) y montaje real de las coxas exportado de Fusion
+ * (gemelo_robot.js, "segundo robot diseño"). Marco del cuerpo: x al frente (patas 1 y 2),
+ * y a la izquierda del robot (patas 1 y 3), z arriba. Frente = -X de Fusion (lado de la cámara). */
+const Cin = window.Cin.cuadrupedo(window.PATA1, window.crearCinematicaCAD, window.GEMELO_ROBOT);
+const CAD = window.crearCinematicaCAD(window.PATA1);
+const ACTIVAS = [1, 2, 3, 4];
+const POS = ["Delantera izquierda", "Delantera derecha", "Trasera izquierda", "Trasera derecha", "Media izquierda", "Media derecha"];   /* según J0 del gemelo: y > 0 = izquierda */
+const COL = ["#0b6bcb", "#7b4fd6", "#1e9a57"], JN = ["Coxa", "Fémur", "Tibia"];
+const css = { text: "#1b2330", muted: "#6a7483", line: "#d5dae1", ok: "#1e9a57", warn: "#c7860a", err: "#d23f3f", acc: "#0b6bcb" };
+const MOT = (r) => Cin.MOTIVO[r] || "motivo " + r;
+let SG = cargarSignos(), enlace = null, modo = null, sel = 0;
+/* Estado de cada pata (indice = ID 1..6). */
+const legs = Array.from({ length: 7 }, () => ({ q: null, flags: 0, t: -1e9, n: 0, hz: 0, armada: false, cmd: null, hist: [] }));
+const fresco = (l) => performance.now() - l.t < 800;
+let run = null, preview = null, rec = [];
+let ceroGlobal = null;
+
+/* v2 (29-nov): coxa de la pata 4 invertida. Unos signos guardados en v1 se migran invirtiendo esa coxa. */
+function cargarSignos() {
+  try { const s = JSON.parse(localStorage.getItem("robot_signos_v2")); if (Array.isArray(s) && s.length === 6) return s; } catch (e) {}
+  try { const s = JSON.parse(localStorage.getItem("robot_signos_v1")); if (Array.isArray(s) && s.length === 6) { s[3][0] = -s[3][0]; localStorage.setItem("robot_signos_v2", JSON.stringify(s)); return s; } } catch (e) {}
+  return Cin.SIGNOS_DEF.map((r) => r.slice());
+}
+
+/* ---------- registro ---------- */
+function log(t, c = "") { const d = document.createElement("div"); d.className = c; d.textContent = new Date().toLocaleTimeString() + "  " + t; const b = $("log"); b.appendChild(d); while (b.childElementCount > 800) b.firstChild.remove(); b.scrollTop = b.scrollHeight; }
+const cb = {
+  log, cambio: () => pintaCon(),
+  encoder(id, texto) { const i = id - 1; if ($(`zr${i}`)) $(`zr${i}`).textContent = texto; },
+  ceroConfirmado(id) {
+    if (!ceroGlobal?.pendientes.delete(id)) return;
+    if (!ceroGlobal.pendientes.size) {
+      clearTimeout(ceroGlobal.timer);
+      ceroGlobal = null;
+      $("estadoCero").textContent = "Cero confirmado en las cuatro patas.";
+    }
+  },
+  estado(id, e) {
+    const l = legs[id]; if (!l) return;
+    l.q = e.q; l.flags = e.flags; l.t = performance.now(); l.n++; l.armada = !!(e.flags & 64);
+    const now = l.t / 1000; l.hist.push({ t: now, q: e.q, s: l.cmd }); while (l.hist.length && l.hist[0].t < now - 20) l.hist.shift();
+    if (run && run.real && l.cmd && run.err[id]) { for (let j = 0; j < 3; j++) run.err[id][j] = Math.max(run.err[id][j], Math.abs(e.q[j] - l.cmd[j])); run.npts[id]++; rec.push([(Date.now() / 1000).toFixed(3), id, ...l.cmd.map((v) => v.toFixed(4)), ...e.q.map((v) => v.toFixed(4)), e.flags]); }
+  },
+  armada(id, si) { if (legs[id]) legs[id].armada = si; },
+  perdida(id) { legs[id].armada = false; legs[id].t = -1e9; },
+  rechazo(id, motivo) { if (run && run.real) parar(motivo || (id ? `la pata ${id} rechazó un punto (mira la consola)` : "la maestra rechazó un punto (mira la consola)"), true); },
+};
+
+/* ---------- conexion ---------- */
+async function elegirModo(m) {
+  if (modo === m) return;
+  if (enlace) { if (!confirm("Cambiar de modo desconecta lo actual (las patas armadas se sueltan). ¿Seguir?")) return; await desconectar(); }
+  modo = m; $("mUSB").classList.toggle("on", m === "usb"); $("mMAE").classList.toggle("on", m === "maestra");
+  $("rowUSB").hidden = m !== "usb"; $("rowMAE").hidden = m !== "maestra";
+  enlace = m === "usb" ? new EnlaceUSB(cb) : new EnlaceMaestra(cb);
+  pintaCon();
+}
+async function desconectar() { parar("desconexión"); if (enlace) await enlace.cerrar(); enlace = null; modo = null; legs.forEach((l) => { l.armada = false; l.t = -1e9; }); $("mUSB").classList.remove("on"); $("mMAE").classList.remove("on"); $("rowUSB").hidden = $("rowMAE").hidden = true; pintaCon(); }
+$("mUSB").onclick = () => elegirModo("usb"); $("mMAE").onclick = () => elegirModo("maestra");
+$("addUSB").onclick = async () => { try { await enlace.agregar(); } catch (e) { log("No se pudo abrir el puerto: " + e.message, "l-err"); } };
+$("conMAE").onclick = async () => { try { await enlace.conectar(); } catch (e) { log("No se pudo abrir el puerto: " + e.message, "l-err"); } };
+$("scan").onclick = () => enlace && enlace.enviar("escanear");
+$("descon").onclick = desconectar;
+function pintaCon() {
+  $("conDesc").textContent = enlace ? enlace.descripcion() : "Elige un modo arriba.";
+  const ids = enlace ? enlace.ids() : [];
+  $("cmdTo").innerHTML = modo === "usb" ? `<option value="0">todas las patas USB</option>` + ids.map((i) => `<option value="${i}">pata ${i}</option>`).join("") : `<option value="0">maestra</option>`;
+}
+
+/* ---------- tarjetas de pata ---------- */
+ACTIVAS.forEach((id) => {
+  const i = id - 1, n = POS[i], d = document.createElement("div");
+  d.className = "card leg"; d.id = "L" + i; d.onclick = () => { sel = i; };
+  d.innerHTML = `<div class="row"><b>${id} · ${n}</b><span class="chip" id="st${i}" style="margin-left:auto">—</span></div>
+  <div class="kv" id="kv${i}"></div>
+  <div class="row mini"><button id="arm${i}">Armar</button><button id="dis${i}">Desarmar</button></div>
+  <h3>Encoder (pata desarmada)</h3>
+  <div class="row mini"><button id="z${i}" title="Los 3 encoders valen 0 en la pose actual: coxa centrada, fémur horizontal y tibia alineada">Cero 3</button><button id="zc${i}" title="Solo la coxa vale 0 en su posición actual">Cero C</button><button id="zf${i}" title="Solo el fémur">Cero F</button><button id="zt${i}" title="Solo la tibia">Cero T</button></div>
+  <div class="row mini" style="margin-top:4px"><button id="rp${i}" title="Los encoders vuelven a la pose de arranque guardada en la placa, como al encenderla (sin reiniciarla)">Reiniciar encoder</button><button id="gp${i}" title="Guarda la pose actual como pose de arranque (la placa la toma al encender y al reiniciar el encoder)">Guardar pose de arranque</button></div>
+  <div class="hint" id="zr${i}" style="min-height:16px"></div>
+  <h3>Ángulos (rad, encoder de esta pata)</h3>
+  <div class="row mini"><input id="qc${i}" type="number" step="0.05" value="0"><input id="qf${i}" type="number" step="0.05" value="0"><input id="qt${i}" type="number" step="0.05" value="0"><button id="qGo${i}">Ir</button></div>
+  <h3>Pie a un punto (mm)</h3>
+  <div class="row mini"><input id="px${i}" type="number" step="5" value="182"><input id="py${i}" type="number" step="5" value="0"><input id="pz${i}" type="number" step="5" value="-75"><select id="pm${i}"><option value="P">pata</option><option value="C">cuerpo</option></select></div>
+  <div class="row mini" style="margin-top:6px"><label class="hint">en <input id="pt${i}" type="number" step="0.5" value="3" style="width:52px"> s</label><button id="pGo${i}">Ir</button><button id="pCur${i}" title="Copiar la posición actual del pie">Actual</button></div>`;
+  $("legs").appendChild(d);
+  const st = (e) => e.stopPropagation();
+  $(`arm${i}`).onclick = (e) => { st(e); sel = i; enlace && enlace.armar(id); };
+  $(`dis${i}`).onclick = (e) => { st(e); enlace && enlace.desarmar(id); };
+  /* Acciones de encoder con doble pulsación (6 s para confirmar); solo con la pata desarmada. */
+  const dosPasos = (bid, aviso, accion) => {
+    let armado = 0; const b = $(bid), txt = b.textContent;
+    b.onclick = (e) => {
+      st(e); sel = i;
+      if (legs[id].armada) { $(`zr${i}`).textContent = "Desarma la pata antes."; return; }
+      if (!enlace) { $(`zr${i}`).textContent = "Conecta la pata por USB."; return; }
+      if (!armado || performance.now() - armado > 6000) {
+        armado = performance.now(); b.textContent = "Confirmar"; b.classList.add("go"); $(`zr${i}`).textContent = aviso;
+        setTimeout(() => { b.textContent = txt; b.classList.remove("go"); }, 6000); return;
+      }
+      armado = 0; b.textContent = txt; b.classList.remove("go"); $(`zr${i}`).textContent = "enviado…"; accion();
+    };
+  };
+  dosPasos(`z${i}`, "Sostén: coxa centrada, fémur horizontal y tibia alineada con él. Pulsa otra vez.", () => enlace.cero(id, 7));
+  dosPasos(`zc${i}`, "Coxa centrada (la pata apunta en su dirección de montaje). Pulsa otra vez.", () => enlace.cero(id, 1));
+  dosPasos(`zf${i}`, "Fémur horizontal. Pulsa otra vez.", () => enlace.cero(id, 2));
+  dosPasos(`zt${i}`, "Tibia alineada con el fémur. Pulsa otra vez.", () => enlace.cero(id, 4));
+  dosPasos(`rp${i}`, "Los encoders tomarán la pose de arranque guardada: pon la pata en esa pose. Pulsa otra vez.", () => enlace.reiniciarEncoder(id));
+  dosPasos(`gp${i}`, "La pose actual quedará como pose de arranque en la placa. Pulsa otra vez.", () => enlace.guardarPose(id));
+  $(`qGo${i}`).onclick = (e) => { st(e); sel = i; moverArticular(i, [+$(`qc${i}`).value, +$(`qf${i}`).value, +$(`qt${i}`).value]); };
+  $(`pGo${i}`).onclick = (e) => { st(e); sel = i; moverPunto(i, [+$(`px${i}`).value, +$(`py${i}`).value, +$(`pz${i}`).value], $(`pm${i}`).value, +$(`pt${i}`).value); };
+  $(`pCur${i}`).onclick = (e) => {
+    st(e); const l = legs[id]; if (!l.q) return;
+    const pj = Cin.directaPata(i, l.q, SG), p = $(`pm${i}`).value === "C" ? Cin.j0ACuerpo(i, pj) : pj;
+    $(`px${i}`).value = p[0].toFixed(0); $(`py${i}`).value = p[1].toFixed(0); $(`pz${i}`).value = p[2].toFixed(0);
+  };
+});
+$("armAll").onclick = () => { if (!enlace || ceroGlobal) return; for (const id of ACTIVAS) { const l = legs[id]; if (fresco(l) && !(l.flags & 56) && !l.armada) enlace.armar(id); } };
+$("disAll").onclick = () => { if (!enlace) return; parar("desarmar"); for (let id = 1; id <= 6; id++) if (fresco(legs[id]) || legs[id].armada) enlace.desarmar(id); };
+function puedePonerCeroGlobal() {
+  return enlace && !run?.real && !ceroGlobal && ACTIVAS.every((id) =>
+    fresco(legs[id]) && !legs[id].armada &&
+    (modo === "usb" ? enlace.de(id) : enlace.ok() && enlace.escaneo.get(id)?.estado !== "DUPLICADA"));
+}
+$("ceroAll").onclick = () => {
+  if (!puedePonerCeroGlobal()) return;
+  if (!confirm("¿Chasis apoyado y las cuatro patas en la postura física de cero del CAD? Se pondrán a cero coxa, fémur y tibia en las patas 1 a 4.")) return;
+  if (!puedePonerCeroGlobal()) return;
+  ceroGlobal = { pendientes: new Set(ACTIVAS), timer: setTimeout(() => {
+    $("estadoCero").textContent = `Sin confirmación de cero en las patas ${[...ceroGlobal.pendientes].join(", ")}. Revisa la consola.`;
+    ceroGlobal = null;
+  }, 3000) };
+  $("estadoCero").textContent = "Esperando confirmación de las cuatro patas…";
+  for (const id of ACTIVAS) enlace.cero(id, 7);
+};
+/* 29-nov: los encoders de las 4 patas vuelven a su pose de arranque guardada (LEG,REPOSE) */
+$("reposeAll").onclick = () => {
+  if (!puedePonerCeroGlobal()) { $("estadoCero").textContent = "Hacen falta las cuatro patas conectadas por USB y desarmadas."; return; }
+  if (!confirm("¿Las cuatro patas están en su pose de arranque guardada? Sus encoders tomarán esa pose (como al encender la placa).")) return;
+  for (const id of ACTIVAS) enlace.reiniciarEncoder(id);
+  $("estadoCero").textContent = "Reinicio de encoders enviado a las patas 1 a 4: mira el resultado en cada tarjeta.";
+};
+
+/* ---------- planes ---------- */
+const qActual = () => POS.map((_, i) => i + 1).map((id) => (ACTIVAS.includes(id) && fresco(legs[id]) ? legs[id].q.slice() : null));
+function resSec(t, c) { $("sRes").textContent = t; $("sRes").style.color = c || ""; }
+function informe(plan, v, quien) {
+  if (v.r !== Cin.OK) { resSec(`${quien}: rechazada — ${MOT(v.r)}${v.pos >= 0 ? ` (pata ${v.pos + 1})` : ""}${v.t ? ` en t = ${v.t.toFixed(2)} s` : ""}${plan.sinLectura ? ": no hay lectura de esa pata" : ""}.`, css.err); return false; }
+  resSec(`${quien}: válida. Dura ${v.dur.toFixed(1)} s; velocidad articular máx. ${v.vmax.toFixed(2)} rad/s; separación mín. entre patas ${v.sep < 1e8 ? v.sep.toFixed(0) + " mm" : "—"}${v.margen < 1e8 ? `; margen de estabilidad ${v.margen.toFixed(0)} mm` : ""}.`, css.ok);
+  return true;
+}
+function leerPorPata() {
+  const L = [];
+  for (const [n, l] of $("sP").value.split("\n").entries()) {
+    const s = l.replace(/#.*/, "").trim(); if (!s) continue;
+    const f = s.split(/[\s,;]+/), m = (f[5] || "P").toUpperCase();
+    if (f.length < 5 || f.slice(0, 5).some((x) => !isFinite(+x)) || !"PC".includes(m)) { resSec(`Por pata, línea ${n + 1}: hace falta «pata t x y z [P|C]».`, css.err); return null; }
+    if (!ACTIVAS.includes(+f[0])) { resSec(`Por pata, línea ${n + 1}: usa las patas 1 a 4.`, css.err); return null; }
+    L.push({ pata: +f[0], t: +f[1], p: [+f[2], +f[3], +f[4]], marco: m });
+  }
+  return L;
+}
+function leerCuerpo() {
+  const P = [];
+  for (const [n, l] of $("sC").value.split("\n").entries()) {
+    const s = l.replace(/#.*/, "").trim(); if (!s) continue;
+    const v = s.split(/[\s,;]+/).map(Number);
+    if (v.length !== 7 || v.some((x) => !isFinite(x))) { resSec(`Cuerpo, línea ${n + 1}: hacen falta 7 números.`, css.err); return null; }
+    const [t, x, y, alt, roll, pitch, yaw] = v;
+    if (!(alt >= 20 && alt <= 160 && Math.abs(x) <= 60 && Math.abs(y) <= 60 && Math.abs(roll) <= 20 && Math.abs(pitch) <= 20 && Math.abs(yaw) <= 20 && t >= 0.2 && t <= 60)) { resSec(`Cuerpo, línea ${n + 1}: fuera de rango (altura 20–160, x/y ±60 mm, ángulos ±20°, t 0.2–60 s).`, css.err); return null; }
+    P.push({ t, x, y, alt, roll, pitch, yaw });
+  }
+  return P;
+}
+function planP() { const L = leerPorPata(); if (!L) return null; if (!L.length) { resSec("No hay puntos.", css.err); return null; } return Cin.planPatas(L, qActual(), SG); }
+function planC() { const P = leerCuerpo(); if (!P) return null; if (!P.length) { resSec("No hay poses.", css.err); return null; } return Cin.planCuerpo(P, +$("radio").value, qActual(), SG); }
+function validarYMostrar(plan, quien) { if (!plan) return false; return informe(plan, Cin.validar(plan), quien); }
+/* Marcha estatica con desplazamiento del cuerpo (Cin.planMarcha). real = mover las patas. */
+function planMarchaUI(real) {
+  const o = { base: [+$("mR").value, 0, -$("mA").value], paso: +$("mS").value, altura: +$("mH").value, margen: +$("mM").value,
+    ciclos: Math.max(1, Math.min(10, Math.round(+$("mN").value))), orden: [2, 0, 3, 1], tCambio: +$("mTc").value, tVuelo: +$("mTv").value, tIni: 4 };
+  if (![o.base[0], o.base[2], o.paso, o.altura, o.margen, o.tCambio, o.tVuelo].every(Number.isFinite) || o.margen < 0 || o.altura < 0 || o.tCambio < 1 || o.tVuelo < 1) { $("estadoMarcha").textContent = "Parámetros no válidos."; return null; }
+  /* Simulando sin lectura, cada pata parte de la postura base; ejecutando, de su pose real. */
+  const qa = qActual(), qIni = POS.map((_, i) => (qa[i] ? qa[i] : !real && ACTIVAS.includes(i + 1) ? Cin.inversaPata(i, o.base, SG).q : null));
+  const plan = Cin.planMarcha(o, qIni, SG), v = Cin.validar(plan);
+  $("estadoMarcha").textContent = v.r === Cin.OK
+    ? `Válida: ${v.dur.toFixed(1)} s, avanza ${plan.avance.toFixed(0)} mm, margen mín. ${v.margen.toFixed(1)} mm, ${v.vmax.toFixed(2)} rad/s máx.`
+    : `Marcha rechazada: ${MOT(v.r)}${v.pos >= 0 ? ` (pata ${v.pos + 1})` : ""}${v.t ? ` en t = ${v.t.toFixed(1)} s` : ""}${plan.sinLectura ? ": falta la lectura de esa pata" : ""}.`;
+  $("estadoMarcha").style.color = v.r === Cin.OK ? css.ok : css.err;
+  return v.r === Cin.OK ? plan : null;
+}
+$("simMarcha").onclick = () => { const p = planMarchaUI(false); if (p) empezar(p, false); };
+$("runMarcha").onclick = () => {
+  const p = planMarchaUI(true); if (!p) return;
+  if (!confirm("Ejecutar la marcha en las 4 patas armadas.\n\nPrimero pruébala con el robot en el aire. En el suelo, el robot debe partir de pie en la postura base.\nEsc o PARO sueltan los motores.\n\n¿Ejecutar?")) return;
+  ejecutar(p, ACTIVAS);
+};
+$("vP").onclick = () => validarYMostrar(planP(), "Por pata");
+$("vC").onclick = () => validarYMostrar(planC(), "Cuerpo");
+$("simP").onclick = () => { const p = planP(); if (validarYMostrar(p, "Por pata")) empezar(p, false); };
+$("simC").onclick = () => { const p = planC(); if (validarYMostrar(p, "Cuerpo")) empezar(p, false); };
+$("runP").onclick = () => { const p = planP(); if (validarYMostrar(p, "Por pata")) ejecutar(p, p.patas.map((i) => i + 1)); };
+$("runC").onclick = () => { const p = planC(); if (validarYMostrar(p, "Cuerpo")) ejecutar(p, ACTIVAS); };
+$("demo").onclick = () => { $("sC").value = "# t  x y  altura  alabeo cabeceo giro\n6   0 0 80   0 0 0\n5   0 0 75   0 0 0\n5   0 0 80   0 0 0\n6   0 0 80   3 0 0\n7   0 0 80  -3 0 0\n5   0 0 80   0 0 0\n6   0 0 80   0 3 0\n7   0 0 80   0 -3 0\n5   0 0 80   0 0 0\n6   0 0 80   0 0 6\n7   0 0 80   0 0 -6\n6   0 0 80   0 0 0"; };
+
+function moverArticular(i, q) {
+  const id = i + 1, l = legs[id];
+  if (!l.armada) { resSec(`Pata ${id}: ármala primero.`, css.err); log(`pata ${id}: ármala primero`, "l-warn"); return; }
+  const plan = Cin.planArticular(i, fresco(l) ? l.q : null, q, 0, qActual(), SG);
+  if (informe(plan, Cin.validar(plan), `Pata ${id}`)) ejecutar(plan, [id]);
+}
+function moverPunto(i, p, marco, T) {
+  const id = i + 1;
+  if (!legs[id].armada) { resSec(`Pata ${id}: ármala primero.`, css.err); log(`pata ${id}: ármala primero`, "l-warn"); return; }
+  const plan = Cin.planPatas([{ pata: id, t: Math.max(0.5, T || 3), p, marco }], qActual(), SG);
+  if (informe(plan, Cin.validar(plan), `Pata ${id}`)) ejecutar(plan, [id]);
+}
+
+/* ---------- ejecucion a 50 Hz ---------- */
+function ejecutar(plan, ids) {
+  if (!enlace) { resSec("No hay conexión.", css.err); return; }
+  if (run && run.real) { resSec("Ya hay una secuencia en marcha: detenla primero.", css.err); return; }
+  const faltan = ids.filter((id) => !legs[id].armada || !fresco(legs[id]));
+  if (!ids.length) { resSec("No hay patas armadas para mover.", css.err); return; }
+  if (faltan.length) { resSec(`Estas patas no están armadas o no responden: ${faltan.join(", ")}.`, css.err); return; }
+  empezar(plan, true, ids);
+}
+function empezar(plan, real, ids = []) {
+  parar(null);
+  run = { plan, real, ids, t0: performance.now(), err: {}, npts: {}, inicial: {}, avance: {}, medido: {} };
+  for (const id of ids) {
+    run.err[id] = [0, 0, 0];
+    run.npts[id] = 0;
+    run.inicial[id] = legs[id].q.slice();
+    run.avance[id] = 0;
+    run.medido[id] = 0;
+  }
+  if (real) rec = [];
+  $("sTb").innerHTML = "";
+  run.timer = setInterval(tick, 1000 / Cin.HZ);
+  tick();
+}
+function tick() {
+  if (!run) return;
+  if (document.hidden && run.real) { parar("la pestaña quedó oculta (el navegador frena los temporizadores)", true); return; }
+  if (run.finEnvio !== undefined) {
+    const desarmada = run.ids.find((id) => !legs[id].armada);
+    if (desarmada) { parar(`la pata ${desarmada} se desarmó al pasar a sostener la posición; revisa la consola`, true); return; }
+    // La MOD_DRV pasa de SEGUIR a mantener la última referencia tras 100 ms.
+    if (run.ids.every((id) => legs[id].t >= run.finEnvio + 150)) {
+      const inmoviles = run.ids.filter((id) => run.avance[id] >= 0.03 && run.medido[id] < 0.01);
+      if (inmoviles.length) parar(`los encoders de las patas ${inmoviles.join(", ")} no registraron el movimiento solicitado; revisa la consola y el firmware`, true);
+      else parar("terminada · patas armadas");
+    } else if (performance.now() - run.finEnvio > 800) {
+      parar("sin confirmación de armado después del último punto", true);
+    }
+    return;
+  }
+  const t = (performance.now() - run.t0) / 1000, fin = t >= run.plan.dur, e = run.plan.at(Math.min(t, run.plan.dur));
+  preview = e;
+  if (run.real) {
+    const ms = Math.round(performance.now()) & 255;
+    for (const id of run.ids) {
+      const q = e.q[id - 1]; if (!q) continue;
+      legs[id].cmd = q;
+      if (!legs[id].armada) { parar(`la pata ${id} se desarmó`, true); return; }
+      if (!enlace?.seguir(id, q, ms)) { parar(`se perdió el enlace de la pata ${id}`, true); return; }
+      run.avance[id] = Math.max(run.avance[id], ...q.map((v, j) => Math.abs(v - run.inicial[id][j])));
+      run.medido[id] = Math.max(run.medido[id], ...legs[id].q.map((v, j) => Math.abs(v - run.inicial[id][j])));
+    }
+  }
+  run.t = Math.min(t, run.plan.dur);
+  if (fin) {
+    if (run.real) run.finEnvio = performance.now();
+    else parar("previsualización terminada");
+  }
+}
+function parar(motivo, error) {
+  if (!run) return;
+  clearInterval(run.timer);
+  const r = run; run = null;
+  if (motivo) {
+    $("sEst").textContent = error ? "abortada" : r.real ? motivo : "vista";
+    $("sEst").style.color = error ? css.err : "";
+    if (r.real) {
+      $("sTb").innerHTML = r.ids.map((id) => `<tr><td>${id}</td><td>${r.err[id].map((v) => v.toFixed(3)).join(" / ")}</td><td>${r.npts[id]}</td></tr>`).join("");
+      log(`Secuencia ${error ? "abortada" : "finalizada"}: ${motivo}.`, error ? "l-err" : "l-ok");
+      if (error) resSec(`Abortada: ${motivo}.`, css.err);
+    }
+  }
+  for (let id = 1; id <= 6; id++) legs[id].cmd = null;
+  setTimeout(() => { if (!run) preview = null; }, 1500);
+}
+$("stop").onclick = () => parar("detenida por el usuario");
+const paro = () => { parar("PARO", true); if (enlace) enlace.paro(); log("PARO enviado.", "l-err"); };
+$("paro").onclick = paro;
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); paro(); } });
+window.addEventListener("message", (e) => {
+  const visor = $("visor3d");
+  if (!visor.parentElement.hidden && e.source === visor.contentWindow && e.data === "visor3d:escape") paro();
+});
+$("csv").onclick = () => {
+  if (!rec.length) return;
+  const b = new Blob(["t_s,pata,cmd_coxa,cmd_femur,cmd_tibia,med_coxa,med_femur,med_tibia,flags\n" + rec.map((r) => r.join(",")).join("\n")], { type: "text/csv" }), a = document.createElement("a");
+  a.href = URL.createObjectURL(b); a.download = `robot_control_${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+
+/* ---------- signos ---------- */
+function pintaSG() { $("sgTb").innerHTML = POS.map((n, i) => `<tr><td>${i + 1} · ${n}</td>${[0, 1, 2].map((k) => `<td><select id="sg${i}_${k}"><option value="1">+1</option><option value="-1">−1</option></select></td>`).join("")}</tr>`).join(""); SG.forEach((r, i) => r.forEach((v, k) => { $(`sg${i}_${k}`).value = String(v); })); }
+pintaSG();
+$("sgSave").onclick = () => { SG = POS.map((_, i) => [0, 1, 2].map((k) => +$(`sg${i}_${k}`).value)); localStorage.setItem("robot_signos_v2", JSON.stringify(SG)); log("Signos guardados en este navegador.", "l-ok"); };
+$("sgDef").onclick = () => { SG = Cin.SIGNOS_DEF.map((r) => r.slice()); pintaSG(); localStorage.setItem("robot_signos_v2", JSON.stringify(SG)); log("Signos por defecto restaurados (27-nov, coxa de la pata 4 corregida el 29-nov).", "l-ok"); };
+
+/* ---------- consola ---------- */
+const cmd = () => { const v = $("cmd").value.trim(); if (!v || !enlace) return; log("> " + v, "l-tx"); enlace.enviar(v, +$("cmdTo").value || 0); $("cmd").value = ""; };
+$("cmdSend").onclick = cmd; $("cmd").onkeydown = (e) => { if (e.key === "Enter") cmd(); };
+for (const b of document.querySelectorAll("#tabs button")) b.onclick = () => {
+  document.querySelectorAll("#tabs button").forEach((x) => x.classList.toggle("on", x === b));
+  document.querySelectorAll("[data-p]").forEach((s) => { s.hidden = s.dataset.p !== b.dataset.t; });
+  const visor = $("visor3d");
+  if (b.dataset.t === "vista3d" && !visor.hasAttribute("src")) visor.src = visor.dataset.src;
+};
+
+/* ---------- dibujo ---------- */
+function lienzo(id) {
+  const c = $(id), d = devicePixelRatio || 1, W = c.clientWidth, H = c.clientHeight; if (!W) return null;
+  if (c.width !== Math.round(W * d)) c.width = Math.round(W * d); if (c.height !== Math.round(H * d)) c.height = Math.round(H * d);
+  const g = c.getContext("2d"); g.setTransform(d, 0, 0, d, 0, 0); g.clearRect(0, 0, W, H); g.font = "12px Segoe UI"; return { g, W, H };
+}
+function poli(g, P, col, w, dash) { g.strokeStyle = col; g.lineWidth = w; g.setLineDash(dash || []); g.beginPath(); P.forEach(([x, y], k) => (k ? g.lineTo(x, y) : g.moveTo(x, y))); g.stroke(); g.setLineDash([]); }
+function estado(id) {
+  const l = legs[id];
+  const scan = enlace?.escaneo?.get(id);
+  if (scan?.estado === "DUPLICADA" || (modo === "usb" && enlace?.repetido(id))) return ["ID duplicado", "err"];
+  if (!ACTIVAS.includes(id)) {
+    const detectada = fresco(l) || scan?.estado === "OK" || (modo === "usb" && enlace?.ids().includes(id));
+    return [detectada ? "⊗ Fuera de uso · placa detectada con este ID" : "⊗ Inoperativa", "err"];
+  }
+  if (!fresco(l)) {
+    if (scan?.estado === "OK") return ["Detectada por CAN · sin telemetría reciente", "warn"];
+    if (scan?.estado === "SIN_BUS") return ["Error de bus CAN", "err"];
+    if (scan?.estado === "NO") return ["Sin respuesta al escaneo", "err"];
+    if (modo === "usb" && enlace?.ids().includes(id)) return ["USB detectado · sin respuesta a LEG,STATUS", "warn"];
+    return [enlace ? "sin datos" : "—", enlace ? "err" : ""];
+  }
+  const nf = (l.flags >> 3) & 7; if (nf) return ["nFAULT " + JN.filter((_, k) => (nf >> k) & 1).join(", "), "err"];
+  return l.armada ? ["armada", "warn"] : ["responde", "ok"];
+}
+function consigna(i) { return preview && preview.q && preview.q[i] ? preview.q[i] : null; }
+function vistaTop() {
+  const L = lienzo("top"); if (!L) return; const { g, W, H } = L, k = Math.min(W / 570, H / 530), X = (p) => W / 2 + p.y * k, Y = (p) => H / 2 + p.x * k;
+  g.fillStyle = css.muted; g.textAlign = "center"; g.fillText("frente ↓", W / 2, H - 8);
+  g.beginPath(); for (const [k, i] of [0, 4, 2, 3, 5, 1].entries()) { const p = { x: Cin.BX[i], y: Cin.BY[i] }; k ? g.lineTo(X(p), Y(p)) : g.moveTo(X(p), Y(p)); } g.closePath(); g.fillStyle = "#d5dae1"; g.fill();
+  for (let i = 0; i < N; i++) {
+    const id = i + 1, activa = ACTIVAS.includes(id);
+    const l = legs[id], e = estado(id), col = { ok: css.ok, warn: css.warn, err: css.err, "": css.muted }[e[1]], s = consigna(id - 1);
+    if (activa && s) { const P = Cin.puntosPata(i, s, SG).map((p) => [X(p), Y(p)]); poli(g, P, css.acc, 2, [5, 4]); }
+    if (activa && l.q && fresco(l)) { const P = Cin.puntosPata(i, l.q, SG).map((p) => [X(p), Y(p)]); poli(g, P, col, id === sel + 1 ? 5 : 3); g.fillStyle = col; P.forEach((p) => { g.beginPath(); g.arc(...p, 3, 0, 7); g.fill(); }); }
+    const t = { x: Cin.BX[i] + 62 * Math.cos(Cin.DIR[i] + 0.45), y: Cin.BY[i] + 62 * Math.sin(Cin.DIR[i] + 0.45) }; g.fillStyle = activa ? css.text : css.muted; g.fillText(activa ? String(id) : `⊗ ${id}`, X(t), Y(t) + 4);
+  }
+}
+function vistaLado() {
+  const L = lienzo("side"); if (!L) return; const { g, W, H } = L, k = Math.min((W - 40) / 240, (H - 30) / 240), X = (p) => 24 + p.r * k, Y = (p) => H * 0.48 - p.z * k;
+  const id = sel + 1, pos = sel;
+  $("sideT").textContent = `Vista lateral · pata ${id} (${POS[pos].toLowerCase()})`;
+  poli(g, [[0, Y({ z: 0 })], [W, Y({ z: 0 })]], css.line, 1); g.fillStyle = css.muted; g.textAlign = "left"; g.fillText("altura de la coxa", 6, Y({ z: 0 }) - 4);
+  const l = legs[id], s = consigna(sel);
+  if (s) poli(g, Cin.puntosPata(pos, s, SG).map((p) => [X(p), Y(p)]), css.acc, 2, [5, 4]);
+  if (l.q && fresco(l)) poli(g, Cin.puntosPata(pos, l.q, SG).map((p) => [X(p), Y(p)]), css.ok, 4);
+}
+function vistaSeg() {
+  const L = lienzo("seg"); if (!L) return; const { g, W, H } = L, now = performance.now() / 1000, h = legs[sel + 1].hist; let m = 0.5;
+  $("segT").textContent = `Seguimiento · pata ${sel + 1}`;
+  for (const p of h) for (const v of [...p.q, ...(p.s || [])]) m = Math.max(m, Math.abs(v)); m *= 1.1;
+  const X = (t) => 40 + (W - 48) * (1 - (now - t) / 20), Y = (v) => H / 2 - (v / m) * (H / 2 - 14);
+  g.fillStyle = css.muted; g.textAlign = "left"; for (const v of [-m, 0, m].map((x) => x * 0.9)) { poli(g, [[40, Y(v)], [W, Y(v)]], css.line, 1); g.fillText(v.toFixed(1), 6, Y(v) + 4); }
+  for (let k = 0; k < 3; k++) { if (h.length > 1) poli(g, h.map((p) => [X(p.t), Y(p.q[k])]), COL[k], 2); const s = h.filter((p) => p.s); if (s.length > 1) poli(g, s.map((p) => [X(p.t), Y(p.s[k])]), COL[k], 1, [4, 4]); }
+}
+function chip(id, t, c) { $(id).textContent = t; $(id).className = "chip " + (c || ""); }
+function pinta() {
+  const nr = ACTIVAS.filter((id) => fresco(legs[id])).length, na = ACTIVAS.filter((id) => legs[id].armada).length;
+  chip("cModo", modo ? (modo === "usb" ? "USB directo" : "Maestra CAN") : "Sin conexión", modo ? "ok" : "");
+  chip("cLegs", `Patas: ${nr} responden, ${na} armadas`, nr ? "ok" : enlace ? "warn" : "");
+  chip("cSeq", "Secuencia: " + (run ? (run.real ? "en marcha" : "previsualizando") : "—"), run && run.real ? "warn" : "");
+  const f = (v) => (v >= 0 ? "+" : "") + v.toFixed(3);
+  for (const id of ACTIVAS) {
+    const i = id - 1, l = legs[id], e = estado(id), ok = l.q && fresco(l), s = consigna(i);
+    chip("st" + i, ...e); $("L" + i).classList.toggle("sel", i === sel);
+    let h = "<span></span>" + JN.map((n) => `<span class="hint">${n}</span>`).join("") + "<span>Leído</span>" + [0, 1, 2].map((k) => `<span>${ok ? f(l.q[k]) : "—"}</span>`).join("") + "<span>Consigna</span>" + [0, 1, 2].map((k) => `<span>${s ? f(s[k]) : "—"}</span>`).join("");
+    if (ok) { const pj = Cin.directaPata(i, l.q, SG), pc = Cin.j0ACuerpo(i, pj); h += "<span>Pie (pata)</span>" + pj.map((v, k) => `<span>${"xyz"[k]} ${v.toFixed(0)}</span>`).join("") + "<span>Pie (cuerpo)</span>" + pc.map((v, k) => `<span>${"xyz"[k]} ${v.toFixed(0)}</span>`).join(""); }
+    $("kv" + i).innerHTML = h;
+    for (const b of ["arm", "dis", "z", "zc", "zf", "zt", "rp", "gp", "qGo", "pGo"]) $(b + i).disabled = !enlace || (b !== "dis" && !!ceroGlobal);
+    for (const b of ["z", "zc", "zf", "zt", "rp", "gp"]) if (l.armada) $(b + i).disabled = true;
+  }
+  $("tb").innerHTML = [1, 2, 3, 4, 5, 6].map((id) => { const l = legs[id], e = estado(id); return `<tr><td>${id}</td><td>${POS[id - 1]}</td><td>${e[0]}</td><td>${ACTIVAS.includes(id) && l.q && fresco(l) ? l.q.map((v) => v.toFixed(3)).join(" / ") : "—"}</td><td>${ACTIVAS.includes(id) ? l.hz : "—"}</td></tr>`; }).join("");
+  if (run) { $("sBar").style.width = Math.min(100, (100 * run.t) / run.plan.dur) + "%"; $("sT").textContent = `${(run.t || 0).toFixed(1)} / ${run.plan.dur.toFixed(1)} s`; $("sEst").textContent = run.real ? "en marcha" : "previsualizando"; $("sEst").style.color = run.real ? css.warn : ""; $("sN").textContent = run.real ? run.ids.join(", ") : "ninguna (sin mover)"; }
+  for (const b of ["runP", "runC", "simP", "simC", "simMarcha", "runMarcha"]) $(b).disabled = !!(run && run.real);
+  $("csv").disabled = !rec.length;
+  $("ceroAll").disabled = !puedePonerCeroGlobal(); $("reposeAll").disabled = !puedePonerCeroGlobal();
+  $("armAll").disabled = !enlace || !!ceroGlobal;
+  vistaSeg(); marcarSel(); pintaKin();
+}
+
+/* =================== Gemelo digital (28-nov) =================== */
+const descargar = (url, nombre) => { const a = document.createElement("a"); a.href = url; a.download = nombre; a.click(); };
+const marcaTiempo = () => new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
+/* Pose de reposo para dibujar una pata sin lectura: el pie a 180 mm de la coxa y 80 mm debajo. */
+const Q_REPOSO = [0, 1, 2, 3, 4, 5].map((i) => { const s = Cin.inversaPata(i, [180, 0, -80], SG); return s.q || [0, 0, 0]; });
+let gemelo = null;
+try {
+  gemelo = new GemeloRobot($("gemGL"), $("gemOV"), { gemelo: window.GEMELO_ROBOT, mallas: window.MALLAS, geometria: window.PATA1, cad: CAD,
+    sg: () => SG, alElegir: (id) => { if (ACTIVAS.includes(id)) elegirPata(id); } });
+  $("gemFuente").textContent = "· " + window.GEMELO_ROBOT.fuente;
+} catch (e) { $("gem").innerHTML = `<div class="notice" style="margin:12px">No se pudo iniciar el visor 3D: ${e.message}</div>`; }
+function elegirPata(id) { sel = id - 1; marcarSel(); pintaMetricas(); }
+function marcarSel() { for (const b of document.querySelectorAll("#selPata button, #selPataD button")) b.classList.toggle("on", +b.dataset.id === sel + 1); }
+for (const cont of ["selPata", "selPataD"]) for (const id of ACTIVAS) {
+  const b = document.createElement("button"); b.dataset.id = id; b.textContent = id; b.title = POS[id - 1]; b.onclick = () => elegirPata(id); $(cont).appendChild(b);
+}
+document.querySelectorAll("#vistas button").forEach((b) => { b.onclick = () => { document.querySelectorAll("#vistas button").forEach((x) => x.classList.toggle("on", x === b)); gemelo && gemelo.vista(b.dataset.v); }; });
+document.querySelectorAll("#capas button").forEach((b) => { b.onclick = () => { b.classList.toggle("on"); if (gemelo) gemelo.opciones[b.dataset.o] = b.classList.contains("on"); }; });
+$("gemPng").onclick = () => gemelo && descargar(gemelo.imagen(), `gemelo_robot_${marcaTiempo()}.png`);
+function dibujarGemelo() {
+  requestAnimationFrame(dibujarGemelo);
+  if (!gemelo || $("gem").offsetParent === null) return;
+  const patas = {};
+  for (let id = 1; id <= 6; id++) {
+    const l = legs[id], act = ACTIVAS.includes(id), real = act && l.q && fresco(l), c = act ? consigna(id - 1) : null;
+    /* sin lectura: se dibuja la consigna (previsualización) o la pose de reposo */
+    patas[id] = { activa: act, q: real ? l.q : c || Q_REPOSO[id - 1], consigna: real ? c : null, estado: real ? estado(id)[1] : "" };
+  }
+  gemelo.dibujar(patas, sel + 1);
+}
+requestAnimationFrame(dibujarGemelo);
+
+/* ---------- cinemática de la pata elegida: respecto de la pata y del robot ---------- */
+function pintaKin() {
+  const id = sel + 1, pos = sel, l = legs[id], ok = l.q && fresco(l), s = consigna(pos), g = window.GEMELO_ROBOT.patas[id];
+  $("kinT").textContent = `Cinemática · pata ${id} (${POS[pos].toLowerCase()})`;
+  const f3 = (v) => (v >= 0 ? "+" : "") + v.toFixed(3), f1 = (v) => (v >= 0 ? "+" : "") + v.toFixed(1), gr = (v) => (v * 180 / Math.PI).toFixed(1) + "°";
+  const qm = ok ? l.q : null;
+  let h = `<table><thead><tr><th>Articulación</th><th class="n">Medida</th><th class="n">Consigna</th><th class="n">Error</th><th>Rango CAN</th></tr></thead><tbody>`;
+  for (let j = 0; j < 3; j++) {
+    const lo = Cin.CAN_MIN[j], hi = Cin.CAN_MAX[j], v = qm ? qm[j] : null, u = v === null ? null : Math.max(0, Math.min(1, (v - lo) / (hi - lo)));
+    h += `<tr><td>${JN[j]}</td><td class="n">${v === null ? "—" : `${f3(v)} rad <span class="hint">${gr(v)}</span>`}</td><td class="n">${s ? f3(s[j]) : "—"}</td><td class="n">${v !== null && s ? f3(s[j] - v) : "—"}</td>`
+      + `<td><div class="lim">${u === null ? "" : `<i style="left:calc(${(u * 100).toFixed(1)}% - 1px)"></i>`}</div><span class="hint">${lo} … ${hi}</span></td></tr>`;
+  }
+  h += `</tbody></table>`;
+  const pie = (q) => { const pj = Cin.directaPata(pos, q, SG); return { pj, pc: Cin.j0ACuerpo(pos, pj) }; };
+  const m = qm ? pie(qm) : null, c = s ? pie(s) : null;
+  const filaPie = (t, k) => `<tr><td>${t}</td>${[0, 1, 2].map((j) => `<td class="n">${m ? f1(m[k][j]) : "—"}</td>`).join("")}${[0, 1, 2].map((j) => `<td class="n">${c ? f1(c[k][j]) : "—"}</td>`).join("")}<td class="n">${m && c ? Math.hypot(...[0, 1, 2].map((j) => c[k][j] - m[k][j])).toFixed(1) : "—"}</td></tr>`;
+  h += `<h3>Pie (mm)</h3><table><thead><tr><th>Marco</th><th class="n">x</th><th class="n">y</th><th class="n">z</th><th class="n">x ref</th><th class="n">y ref</th><th class="n">z ref</th><th class="n">|e|</th></tr></thead><tbody>`
+    + filaPie("de la pata", "pj") + filaPie("del robot", "pc") + `</tbody></table>`;
+  h += `<h3>Montaje (Fusion «segundo robot diseño»)</h3><div class="hint">Coxa (J0) en el robot: (${g.j0[0].toFixed(1)}, ${g.j0[1].toFixed(1)}) mm · dirección ${(g.dir * 180 / Math.PI).toFixed(0)}° · es la «Pata ${g.fusion}» de Fusion. `
+    + `Marco de la pata: origen en el eje de la coxa, x a lo largo de la pata estirada, z arriba. Marco del robot: x al frente (patas 1 y 2; −X de Fusion), y a la izquierda (patas 1 y 3), z arriba, origen en el centro a la altura de las coxas.</div>`;
+  $("kin").innerHTML = h;
+}
+
+/* =================== Desempeño (28-nov) =================== */
+const STORES = {}; for (const id of ACTIVAS) STORES[id] = new Graficas.Store();
+const ultTelem = {};
+const CJ = ["#1f77b4", "#9467bd", "#2ca02c"], CX = ["#d62728", "#2ca02c", "#1f77b4"];
+/* Registra una muestra de la pata id: angulos medidos y de consigna, pie en los dos marcos y, si hay, motores. */
+function registrar(id, q, ref, m) {
+  const st = STORES[id]; if (!st || !q) return;
+  const pos = id - 1, v = {};
+  const pie = (qq) => { const pj = Cin.directaPata(pos, qq, SG); return [pj, Cin.j0ACuerpo(pos, pj)]; };
+  const [pj, pc] = pie(q);
+  for (let j = 0; j < 3; j++) { v["q" + j] = q[j]; v["pp" + j] = pj[j]; v["pc" + j] = pc[j]; }
+  if (ref) {
+    const [rj, rc] = pie(ref);
+    for (let j = 0; j < 3; j++) { v["r" + j] = ref[j]; v["e" + j] = ref[j] - q[j]; v["rp" + j] = rj[j]; v["rc" + j] = rc[j]; }
+    v.epie = Math.hypot(rj[0] - pj[0], rj[1] - pj[1], rj[2] - pj[2]);
+  }
+  if (m) for (let j = 0; j < 3; j++) { v["i" + j] = m[j].i; v["ir" + j] = m[j].iRef; v["v" + j] = m[j].vel; v["vr" + j] = m[j].velRef; v["pwm" + j] = m[j].pwm; }
+  st.push(performance.now() / 1000, v);
+}
+cb.telem = (id, d) => {
+  const l = legs[id]; if (!l) return;
+  const q = d.m.map((x) => x.pos); if (!q.every(Number.isFinite)) return;
+  ultTelem[id] = performance.now();
+  l.q = q; l.t = performance.now();
+  /* consigna: la de la secuencia en marcha o, armada, la referencia del lazo de posición de la pata */
+  const ref = l.cmd || (l.armada ? d.m.map((x) => x.posRef) : null);
+  registrar(id, q, ref && ref.every(Number.isFinite) ? ref : null, d.m);
+};
+const estadoOriginal = cb.estado;
+cb.estado = (id, e) => { estadoOriginal(id, e); if (!(performance.now() - (ultTelem[id] || 0) < 500)) registrar(id, e.q, legs[id].cmd, null); };
+
+const graf = $("graf"), specs = [];
+function tarjeta(titulo, unidad, series, extra = {}) {
+  const d = document.createElement("div"); d.className = "gcard";
+  d.innerHTML = `<canvas></canvas><button class="png">PNG</button>`;
+  graf.appendChild(d);
+  const sp = Object.assign({ canvas: d.querySelector("canvas"), title: titulo, unit: unidad, series }, extra);
+  d.querySelector(".png").onclick = () => descargar(imagenGrafica(sp), `${titulo.replace(/[^\wáéíóúñ]+/gi, "_")}_pata${sel + 1}_${marcaTiempo()}.png`);
+  specs.push(sp);
+}
+JN.forEach((n, j) => tarjeta(`${n}: ángulo (rad)`, "rad", [{ key: "r" + j, label: "consigna", color: CJ[j], dash: [5, 4] }, { key: "q" + j, label: "medida", color: CJ[j], width: 1.8 }],
+  { lines: [{ y: Cin.CAN_MIN[j], color: "#d9a441", label: "límite" }, { y: Cin.CAN_MAX[j], color: "#d9a441", label: "límite" }] }));
+tarjeta("Error articular (consigna − medida)", "rad", JN.map((n, j) => ({ key: "e" + j, label: n, color: CJ[j], width: 1.6 })), { lines: [{ y: 0, color: "#c3c2b7" }], dec: 4 });
+tarjeta("Pie en el marco de la pata (mm)", "mm", [0, 1, 2].flatMap((j) => [{ key: "rp" + j, label: "xyz"[j] + " ref", color: CX[j], dash: [5, 4] }, { key: "pp" + j, label: "xyz"[j], color: CX[j], width: 1.6 }]), { dec: 1 });
+tarjeta("Pie en el marco del robot (mm)", "mm", [0, 1, 2].flatMap((j) => [{ key: "rc" + j, label: "xyz"[j] + " ref", color: CX[j], dash: [5, 4] }, { key: "pc" + j, label: "xyz"[j], color: CX[j], width: 1.6 }]), { dec: 1 });
+tarjeta("Error cartesiano del pie |e| (mm)", "mm", [{ key: "epie", label: "|e|", color: "#d62728", width: 1.8 }], { dec: 2, range: [0, 1] });
+tarjeta("Corriente del motor (A)", "A", JN.flatMap((n, j) => [{ key: "ir" + j, label: n + " ref", color: CJ[j], dash: [5, 4] }, { key: "i" + j, label: n, color: CJ[j], width: 1.5 }]), { dec: 4 });
+tarjeta("Velocidad articular (rad/s)", "rad/s", JN.flatMap((n, j) => [{ key: "vr" + j, label: n + " ref", color: CJ[j], dash: [5, 4] }, { key: "v" + j, label: n, color: CJ[j], width: 1.5 }]));
+tarjeta("PWM aplicado (%)", "%", JN.map((n, j) => ({ key: "pwm" + j, label: n, color: CJ[j], width: 1.5 })), { dec: 1 });
+const charts = new Graficas.Charts(STORES[sel + 1], specs);
+function imagenGrafica(sp) {
+  const c = document.createElement("canvas"); c.width = sp.canvas.width; c.height = sp.canvas.height;
+  const g = c.getContext("2d"); g.fillStyle = "#ffffff"; g.fillRect(0, 0, c.width, c.height); g.drawImage(sp.canvas, 0, 0);
+  return c.toDataURL("image/png");
+}
+document.querySelectorAll("#ventana button").forEach((b) => { b.onclick = () => { document.querySelectorAll("#ventana button").forEach((x) => x.classList.toggle("on", x === b)); charts.window = +b.dataset.w; }; });
+$("dPausa").onclick = () => { charts.paused = !charts.paused; $("dPausa").textContent = charts.paused ? "Seguir" : "Pausar"; };
+$("dBorrar").onclick = () => { if (confirm("¿Borrar los datos grabados de las 4 patas?")) for (const id of ACTIVAS) STORES[id].clear(); };
+setInterval(() => { if ($("graf").offsetParent === null) return; charts.store = STORES[sel + 1]; charts.draw(); }, 100);
+
+/* Métricas en la ventana visible: error máx., RMS y medio, retardo (desplazamiento que mejor alinea
+ * la medida con la consigna), error del pie, corriente RMS y PWM máximo. */
+function metricas(id) {
+  const st = STORES[id], t1 = charts.paused ? charts.tEnd : st.last(), t0 = t1 - charts.window, j0 = st.lower(t0), out = { j: [], n: 0 };
+  const serie = (k) => { const a = st.s[k]; const r = []; if (!a) return r; for (let j = j0; j < st.n; j++) { const i = st.idx(j); if (a[i] === a[i]) r.push([st.t[i], a[i]]); } return r; };
+  for (let k = 0; k < 3; k++) {
+    const e = serie("e" + k).map((x) => x[1]), i = serie("i" + k).map((x) => x[1]), p = serie("pwm" + k).map((x) => Math.abs(x[1]));
+    const rms = (a) => (a.length ? Math.sqrt(a.reduce((s, v) => s + v * v, 0) / a.length) : NaN);
+    /* retardo: medida(t) contra consigna(t − τ), τ de 0 a 0,6 s */
+    const med = serie("q" + k), step = Math.max(1, Math.floor(med.length / 400));
+    let mejor = NaN, emin = Infinity;
+    if (e.length > 20) for (let tau = 0; tau <= 0.6; tau += 0.01) {
+      let s = 0, n = 0;
+      for (let j = 0; j < med.length; j += step) { const r = st.valueAt("r" + k, med[j][0] - tau); if (r === r) { s += (med[j][1] - r) ** 2; n++; } }
+      if (n && s / n < emin) { emin = s / n; mejor = tau; }
+    }
+    out.j.push({ max: e.length ? Math.max(...e.map(Math.abs)) : NaN, rms: rms(e), media: e.length ? e.reduce((s, v) => s + Math.abs(v), 0) / e.length : NaN, retardo: mejor, irms: rms(i), pwm: p.length ? Math.max(...p) : NaN, n: e.length });
+  }
+  const ep = serie("epie").map((x) => x[1]);
+  out.pieMax = ep.length ? Math.max(...ep) : NaN; out.pieRms = ep.length ? Math.sqrt(ep.reduce((s, v) => s + v * v, 0) / ep.length) : NaN;
+  out.n = st.n ? st.n - j0 : 0;
+  return out;
+}
+const fmt = (v, d) => (v === v && isFinite(v) ? v.toFixed(d) : "—");
+function pintaMetricas() {
+  if ($("met").offsetParent === null) return;
+  const id = sel + 1, m = metricas(id);
+  $("metT").textContent = `Métricas · pata ${id} (${POS[id - 1].toLowerCase()}) · últimos ${charts.window} s · ${m.n} muestras`;
+  let h = `<table><thead><tr><th>Articulación</th><th class="n">Error máx. (rad)</th><th class="n">Error RMS (rad)</th><th class="n">Error medio (rad)</th><th class="n">Retardo (ms)</th><th class="n">Corriente RMS (A)</th><th class="n">PWM máx. (%)</th></tr></thead><tbody>`;
+  m.j.forEach((x, k) => { h += `<tr><td>${JN[k]}</td><td class="n">${fmt(x.max, 4)}</td><td class="n">${fmt(x.rms, 4)}</td><td class="n">${fmt(x.media, 4)}</td><td class="n">${fmt(x.retardo * 1000, 0)}</td><td class="n">${fmt(x.irms, 4)}</td><td class="n">${fmt(x.pwm, 1)}</td></tr>`; });
+  h += `</tbody></table><div class="row" style="margin-top:6px"><span>Pie: error máx. <b>${fmt(m.pieMax, 2)} mm</b> · RMS <b>${fmt(m.pieRms, 2)} mm</b></span></div>`;
+  h += `<h3>Las cuatro patas (error RMS por articulación, rad · error RMS del pie, mm)</h3><table><thead><tr><th>Pata</th><th class="n">Coxa</th><th class="n">Fémur</th><th class="n">Tibia</th><th class="n">Pie</th></tr></thead><tbody>`
+    + ACTIVAS.map((p) => { const r = p === id ? m : metricasRapidas(p); return `<tr><td>${p} · ${POS[p - 1]}</td>${r.j.map((x) => `<td class="n">${fmt(x.rms, 4)}</td>`).join("")}<td class="n">${fmt(r.pieRms, 2)}</td></tr>`; }).join("") + `</tbody></table>`;
+  $("met").innerHTML = h;
+}
+function metricasRapidas(id) {   /* sin retardo, para la tabla de las 4 patas */
+  const st = STORES[id], t1 = st.last(), j0 = st.lower(t1 - charts.window), rms = (k) => { const a = st.s[k]; if (!a) return NaN; let s = 0, n = 0; for (let j = j0; j < st.n; j++) { const v = a[st.idx(j)]; if (v === v) { s += v * v; n++; } } return n ? Math.sqrt(s / n) : NaN; };
+  return { j: [0, 1, 2].map((k) => ({ rms: rms("e" + k) })), pieRms: rms("epie") };
+}
+setInterval(pintaMetricas, 1000);
+$("dMet").onclick = () => {
+  const filas = ["pata,posicion,articulacion,error_max_rad,error_rms_rad,error_medio_rad,retardo_ms,corriente_rms_a,pwm_max_pct,pie_error_max_mm,pie_error_rms_mm,ventana_s"];
+  for (const id of ACTIVAS) { const m = metricas(id); m.j.forEach((x, k) => filas.push([id, POS[id - 1], JN[k], fmt(x.max, 5), fmt(x.rms, 5), fmt(x.media, 5), fmt(x.retardo * 1000, 0), fmt(x.irms, 5), fmt(x.pwm, 1), fmt(m.pieMax, 3), fmt(m.pieRms, 3), charts.window].join(","))); }
+  descargar(URL.createObjectURL(new Blob([filas.join("\n")], { type: "text/csv" })), `metricas_${marcaTiempo()}.csv`);
+};
+$("dCSV").onclick = () => {
+  const id = sel + 1, st = STORES[id], claves = Object.keys(st.s);
+  if (!st.n) { log("No hay datos de esa pata.", "l-warn"); return; }
+  const L = ["t_s," + claves.join(",")];
+  for (let j = 0; j < st.n; j++) { const i = st.idx(j); L.push([st.t[i].toFixed(3), ...claves.map((k) => { const v = st.s[k][i]; return v === v ? +v.toFixed(5) : ""; })].join(",")); }
+  descargar(URL.createObjectURL(new Blob([L.join("\n")], { type: "text/csv" })), `desempeno_pata${id}_${marcaTiempo()}.csv`);
+};
+/* Lámina para la expo: título, métricas y las 11 gráficas en dos columnas, fondo blanco. */
+$("dLamina").onclick = () => {
+  charts.draw();
+  const id = sel + 1, m = metricas(id), d = window.devicePixelRatio || 1, w = specs[0].canvas.width, h = specs[0].canvas.height, cols = 2, pad = 16 * d, cab = 110 * d;
+  const filas = Math.ceil(specs.length / cols), c = document.createElement("canvas");
+  c.width = cols * w + (cols + 1) * pad; c.height = cab + filas * (h + pad) + pad;
+  const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height);
+  g.fillStyle = "#0b0b0b"; g.font = `600 ${20 * d}px Segoe UI, system-ui`; g.fillText(`Desempeño · pata ${id} (${POS[id - 1].toLowerCase()}) · hexápodo Unidad 2`, pad, 30 * d);
+  g.font = `${12 * d}px Segoe UI, system-ui`; g.fillStyle = "#52514e";
+  g.fillText(`${new Date().toLocaleString()} · ventana ${charts.window} s · ${m.n} muestras · USB directo, telemetría 100 Hz · cinemática CAD (Fusion)`, pad, 50 * d);
+  m.j.forEach((x, k) => g.fillText(`${JN[k]}: error máx. ${fmt(x.max, 4)} rad · RMS ${fmt(x.rms, 4)} rad · retardo ${fmt(x.retardo * 1000, 0)} ms · corriente RMS ${fmt(x.irms, 3)} A · PWM máx. ${fmt(x.pwm, 0)} %`, pad, (70 + 14 * k) * d));
+  g.fillText(`Pie: error máx. ${fmt(m.pieMax, 2)} mm · RMS ${fmt(m.pieRms, 2)} mm`, pad + 560 * d, 70 * d);
+  specs.forEach((sp, k) => { const x = pad + (k % cols) * (w + pad), y = cab + Math.floor(k / cols) * (h + pad); g.fillStyle = "#fbfbf8"; g.fillRect(x, y, w, h); g.drawImage(sp.canvas, x, y); g.strokeStyle = "#e1e0d9"; g.strokeRect(x, y, w, h); });
+  descargar(c.toDataURL("image/png"), `lamina_desempeno_pata${id}_${marcaTiempo()}.png`);
+};
+
+if (!("serial" in navigator)) { $("noserial").hidden = false; }
+setInterval(() => legs.forEach((l) => { l.hz = l.n; l.n = 0; }), 1000);
+setInterval(pinta, 100);
+pintaCon(); pinta();
+elegirModo("usb");   /* 28-nov: solo USB directo (la maestra queda oculta) */
+</script>
+</body>
+</html>

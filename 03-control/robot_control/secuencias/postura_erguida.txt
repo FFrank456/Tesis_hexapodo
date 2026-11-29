@@ -1,0 +1,13 @@
+# Postura erguida: pie casi bajo la rodilla, en (80, 0, -130). Fémur 0,49 rad abajo, tibia 1,02 rad.
+# El fémur carga ~3,5 veces menos par que con el pie a 155 mm. Cuerpo ~11 cm sobre el suelo.
+# HACERLA CON EL ROBOT EN EL AIRE (sostenido o en el soporte) y después apoyarlo: desde el suelo no se alcanza.
+# Primer tramo en el espacio articular desde donde estén las patas (8 s o más), luego 2 s quietas.
+# Validada desde las patas estiradas (0,24 rad/s) y desde la postura de pararse.txt.
+1  8   80 0 -130  P
+1  2   80 0 -130  P
+2  8   80 0 -130  P
+2  2   80 0 -130  P
+3  8   80 0 -130  P
+3  2   80 0 -130  P
+4  8   80 0 -130  P
+4  2   80 0 -130  P

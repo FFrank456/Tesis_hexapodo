@@ -24,7 +24,7 @@ function cargar() {
   const h = "const ROBOT_PATAS=6, MARCHA_ONDULADA=0, MARCHA_RIPPLE=1, MARCHA_TRIPODE=2;" +
     "const ROBOT_OK=0, ROBOT_INALCANZABLE=1, ROBOT_LIM_COXA=2, ROBOT_LIM_FEMUR=3, ROBOT_LIM_TIBIA=4, ROBOT_INESTABLE=5, ROBOT_CONFIG=6, ROBOT_CHOQUE=7, ROBOT_SEP_MIN=25;" +
     "function patas(){return Array.from({length:6},()=>({pie:[0,0,0],q:[0,0,0],apoyo:false,avance:0,motivo:0}));}";
-  return new Function(h + s + ";return {robot_cfg_defecto,robot_directa,robot_inversa,robot_j0_a_cuerpo,robot_cuerpo_a_j0,robot_marcha,robot_validar,robot_separacion,robot_factor_apoyo,patas};")();
+  return new Function(h + s + ";return {robot_cfg_defecto,robot_directa,robot_inversa,robot_j0_a_cuerpo,robot_cuerpo_a_j0,robot_marcha,robot_validar,robot_separacion,robot_margen,robot_factor_apoyo,robot_directa_pata,robot_inversa_pata,robot_signo,robot_poner_signo,patas};")();
 }
 module.exports = { cargar };
 if (require.main !== module) return;
@@ -57,6 +57,24 @@ for (let k = 0; k < 20000; k++) {
 ok(!mal && e < 1e-3, `ida y vuelta, 20000 poses: ${mal} fallas, error ${e.toExponential(1)} mm`);
 ok(R.robot_inversa([400, 0, 0], q) === 1, "punto fuera de alcance: rechazado");
 ok(R.robot_inversa(FK([0, 0, 1.0]), q) === 4, "tibia a 1.0 rad: rechazada por limite");
+
+// 3b. Signos por pata (27-nov): 2 coxa y tibia, 3 y 4 femur y tibia, 5 tibia, 6 femur; 29-nov: tambien la coxa de la 4
+{
+  const esp = [[1,1,1],[-1,1,-1],[1,-1,-1],[-1,-1,-1],[1,1,-1],[1,-1,1]];
+  ok(esp.every((s, i) => s.every((v, j) => R.robot_signo(i, j) === v)), "signos por pata = los medidos (27-nov, coxa 4 el 29-nov)");
+  let e = 0, malas = 0;
+  for (let i = 0; i < 6; i++) {
+    const qr = [0, 0, 0], qp = [0, 0, 0], pie = [0, 0, 0];
+    R.robot_inversa([180, 8, -75], qr); if (R.robot_inversa_pata(i, [180, 8, -75], qp) !== 0) malas++;
+    e = Math.max(e, ...qp.map((v, j) => Math.abs(v - qr[j] * esp[i][j])));
+    R.robot_directa_pata(i, qp, pie); e = Math.max(e, Math.hypot(pie[0] - 180, pie[1] - 8, pie[2] + 75));
+  }
+  ok(!malas && e < 1e-6, `inversa y directa por pata: angulo = signo x modelo, ida y vuelta ${e.toExponential(1)}`);
+  // coxa del modelo en +0.55: la pata 2 (coxa invertida) la veria en -0.55 < -0.5, fuera del rango del CAN
+  const pie = [0, 0, 0], q = [0, 0, 0]; R.robot_directa([0.55, 0.1, 0.3], pie);
+  ok(R.robot_inversa_pata(0, pie, q) === 0 && R.robot_inversa_pata(1, pie, q) === 2, "coxa a +0.55 del modelo: valida en la pata 1, fuera del rango CAN en la pata 2 (invertida)");
+  R.robot_poner_signo(5, 1, 1); ok(R.robot_signo(5, 1) === 1, "el signo se puede cambiar"); R.robot_poner_signo(5, 1, -1);
+}
 
 // 4. Marco del cuerpo
 let em = 0;

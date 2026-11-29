@@ -20,6 +20,13 @@
 #define POSITION_KI_INITIAL 3192.0f
 #define POSITION_MAX_RAD 10000.0
 
+/* Trajectory following (CAN SEGUIR). Below FOLLOW_STILL the trajectory counts
+ * as stopped and the normal target band applies. A request smaller than
+ * FOLLOW_DEADBAND against the current direction is taken as zero, so the P
+ * correction around a still point does not start a reversal every period. */
+#define POSITION_FOLLOW_STILL_RAD_S 0.02f
+#define POSITION_FOLLOW_DEADBAND_RAD_S 0.05f
+
 typedef enum { POSITION_TRACK=0, POSITION_REVERSING=1,
                POSITION_HOLD=2, POSITION_ARRIVING=3 } position_state_t;
 typedef struct {
@@ -29,6 +36,12 @@ typedef struct {
     int64_t last_update_us,quiet_since_us;
     position_state_t state;
     bool limited;
+    /* Following: reference_rad moves along the master's trajectory and
+     * feedforward_rad_s is its speed (set by the CAN task, see main.c). */
+    bool following;
+    float feedforward_rad_s;
+    double follow_ref_rad;
+    int64_t follow_time_us;
 } position_pi_t;
 
 static inline bool position_reference_valid(double x) {
@@ -37,6 +50,7 @@ static inline bool position_reference_valid(double x) {
 static inline void position_pi_reset(position_pi_t *p) {
     p->integral_rad_s=p->output_rad_s=0;p->error_rad=0;
     p->last_update_us=p->quiet_since_us=0;p->state=POSITION_TRACK;p->limited=false;
+    p->following=false;p->feedforward_rad_s=0;
     if(p->direction!=1 && p->direction!=-1)p->direction=1;
 }
 static inline bool position_pi_update(position_pi_t *p,double measured_rad,
@@ -55,11 +69,14 @@ static inline bool position_pi_update(position_pi_t *p,double measured_rad,
     if(!isfinite(error))return false;
     p->error_rad=error;p->last_update_us=now_us;
 
+    float ff=p->following && isfinite(p->feedforward_rad_s) ? p->feedforward_rad_s : 0.0f;
+    bool moving=fabsf(ff)>POSITION_FOLLOW_STILL_RAD_S;
     /* Coast on entering the target band. Reacquire only outside 2*tolerance.
-     * HOLD is a monitored coast state, not active braking or holding torque. */
+     * HOLD is a monitored coast state, not active braking or holding torque.
+     * While a followed trajectory moves there is no band: it keeps tracking. */
     double band=(p->state==POSITION_HOLD || p->state==POSITION_ARRIVING) ?
         2*p->tolerance_rad : p->tolerance_rad;
-    if(fabs(error)<=band) {
+    if(!moving && fabs(error)<=band) {
         p->output_rad_s=p->integral_rad_s=0;p->limited=false;
         if(fabsf(speed_rad_s)<=POSITION_STOP_RAD_S) {
             if(!p->quiet_since_us)p->quiet_since_us=now_us;
@@ -75,6 +92,10 @@ static inline bool position_pi_update(position_pi_t *p,double measured_rad,
     if(!isfinite(requested))return false;
     /* A crossed target must shed stored integral before a reversal. */
     if(requested*error<0) {p->integral_rad_s=0;candidate=p->ki*(float)error*dt;requested=p->kp*(float)error+candidate;}
+    if(p->following) {
+        requested+=ff;
+        if(requested*p->direction<0 && fabsf(requested)<POSITION_FOLLOW_DEADBAND_RAD_S)requested=0;
+    }
     int wanted=requested>0 ? 1 : requested<0 ? -1 : p->direction;
     if(wanted!=p->direction || wanted*speed_rad_s < -POSITION_STOP_RAD_S || p->state==POSITION_REVERSING) {
         p->state=POSITION_REVERSING;p->output_rad_s=p->integral_rad_s=0;p->limited=true;
@@ -97,7 +118,8 @@ static inline bool position_pi_update(position_pi_t *p,double measured_rad,
     float al=p->accel_rad_s2*latency_s;
     float approach_limit=2*p->accel_rad_s2*distance /
         (sqrtf(al*al+2*p->accel_rad_s2*distance)+al);
-    float speed_limit=fminf(p->max_speed_rad_s,approach_limit);
+    /* A moving trajectory brings its own deceleration: no approach envelope. */
+    float speed_limit=moving ? p->max_speed_rad_s : fminf(p->max_speed_rad_s,approach_limit);
     float bounded=fminf(speed_limit,fmaxf(-speed_limit,requested));
     float delta=p->accel_rad_s2*dt;
     float ramped=fminf(p->output_rad_s+delta,fmaxf(p->output_rad_s-delta,bounded));

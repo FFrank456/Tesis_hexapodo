@@ -277,14 +277,37 @@ int main(void)
     g_motors[0].speed.current_limit_a = 0.5f;
     { motor_direction_t d; float g;
       g_motors[0].control_direction = MOTOR_CW;   /* lifting: 0.1 + 0.2 */
-      CHECK(fabsf(cascade_current(&g_motors[0], 0.1f, -0.5, &d, &g) - 0.3f) < 1e-6f && d == MOTOR_CW && fabsf(g - 0.2f) < 1e-6f);
+      CHECK(fabsf(cascade_current(&g_motors[0], 0.1f, -0.5, 0.0f, &d, &g) - 0.3f) < 1e-6f && d == MOTOR_CW && fabsf(g - 0.2f) < 1e-6f);
       g_motors[0].control_direction = MOTOR_CCW;  /* lowering: still lift 0.2 - 0.1 = 0.1 */
-      CHECK(fabsf(cascade_current(&g_motors[0], 0.1f, -0.5, &d, &g) - 0.1f) < 1e-6f && d == MOTOR_CW);
-      CHECK(fabsf(cascade_current(&g_motors[0], 0.3f, -0.5, &d, &g) - 0.1f) < 1e-6f && d == MOTOR_CCW); /* pull down */
-      CHECK(fabsf(cascade_current(&g_motors[0], 0.1f, 1.0707963, &d, &g) - 0.1f) < 1e-5f && d == MOTOR_CCW); /* cos(90)=0 */
-      CHECK(cascade_current(&g_motors[0], 0.2f, -0.5, &d, &g) == 0.0f); /* balanced: brake/coast */
+      CHECK(fabsf(cascade_current(&g_motors[0], 0.1f, -0.5, 0.0f, &d, &g) - 0.1f) < 1e-6f && d == MOTOR_CW);
+      CHECK(fabsf(cascade_current(&g_motors[0], 0.3f, -0.5, 0.0f, &d, &g) - 0.1f) < 1e-6f && d == MOTOR_CCW); /* pull down */
+      CHECK(fabsf(cascade_current(&g_motors[0], 0.1f, 1.0707963, 0.0f, &d, &g) - 0.1f) < 1e-5f && d == MOTOR_CCW); /* cos(90)=0 */
+      CHECK(cascade_current(&g_motors[0], 0.2f, -0.5, 0.0f, &d, &g) == 0.0f); /* balanced: brake/coast */
       g_motors[0].control_direction = MOTOR_CW; }
     CHECK(strstr(cmd("M1,GRAV,2,0"), "ERR,GRAV") != NULL);
+    cmd("M1,GRAV,0,0");
+    /* HOLDK: signed spring-damper term, pushes back in either direction at once. */
+    CHECK(strcmp(cmd("M1,HOLDK,6,0.2"), "M1,ACK,HOLDK,6.0000,0.2000\n") == 0);
+    CHECK(strstr(cmd("M1,HOLDK,25,0"), "ERR,HOLDK") != NULL && g_motors[0].stiff_k_a_rad == 6.0f);
+    { motor_direction_t d; float g; encoder_sample_t e = {0}; float s = 0; int64_t now = 1000000;
+      #define STIFF_SETTLE(x) do { for (int k = 0; k < 400; ++k) { now += 1000; s = stiff_hold_a(&g_motors[0], &(x), now); } } while (0)
+      g_motors[0].control_mode = CONTROL_MODE_POSITION; g_motors[0].position.reference_rad = 0.0;
+      g_motors[0].position.tolerance_rad = 0.02f;
+      e.output_position_rad = -0.05; e.output_speed_rad_s = 0.0; e.speed_valid = true;   /* pushed CCW */
+      now += 1000; CHECK(stiff_hold_a(&g_motors[0], &e, now) < 0.05f);                    /* low-pass: no jump */
+      STIFF_SETTLE(e); CHECK(fabsf(s - 0.18f) < 1e-3f);                                    /* 6*(0.05-0.02) */
+      g_motors[0].control_direction = MOTOR_CCW;   /* even with the loop set for the other way */
+      CHECK(fabsf(cascade_current(&g_motors[0], 0.0f, 0.0, s, &d, &g) - 0.18f) < 1e-3f && d == MOTOR_CW);
+      e.output_position_rad = -0.01; STIFF_SETTLE(e); CHECK(fabsf(s) < 1e-4f);             /* inside the tolerance */
+      e.output_position_rad = 0.05; e.output_speed_rad_s = 1.0;                            /* pushed CW, moving */
+      STIFF_SETTLE(e); CHECK(fabsf(s + 0.38f) < 1e-3f);                                    /* -0.18 - 0.2 */
+      CHECK(fabsf(cascade_current(&g_motors[0], 0.0f, 0.0, s, &d, &g) - 0.38f) < 1e-3f && d == MOTOR_CCW);
+      e.output_speed_rad_s = 0.1; STIFF_SETTLE(e); CHECK(fabsf(s + 0.18f) < 1e-3f);        /* speed noise: no damper */
+      e.output_position_rad = 1.0; STIFF_SETTLE(e); CHECK(fabsf(s + 0.5f) < 1e-3f);        /* limited to ILIMIT */
+      g_motors[0].control_mode = CONTROL_MODE_SPEED; CHECK(stiff_hold_a(&g_motors[0], &e, now) == 0.0f);
+      #undef STIFF_SETTLE
+      g_motors[0].control_mode = CONTROL_MODE_OPEN; g_motors[0].control_direction = MOTOR_CW; }
+    CHECK(strcmp(cmd("M1,HOLDK,0,0"), "M1,ACK,HOLDK,0.0000,0.0000\n") == 0);
     cmd("M1,GRAV,0,0"); cmd("M1,FRIC,0");
     CHECK(ENCODER_SPEED_MIN_WINDOW_US == 20000U);
 

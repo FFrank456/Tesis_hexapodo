@@ -34,7 +34,7 @@ typedef struct {
 
 typedef struct {
     float pie[3];       /* pie en el marco del cuerpo */
-    float q[3];         /* angulos de ENCODER: coxa, femur, tibia */
+    float q[3];         /* angulos del ENCODER de esa pata: coxa, femur, tibia */
     bool apoyo;
     float avance;       /* 0..1 dentro de su fase (apoyo o vuelo) */
     int motivo;
@@ -50,11 +50,17 @@ typedef struct {
 } robot_val_t;
 
 void robot_cfg_defecto(robot_cfg_t *c);
-void robot_directa(const float q[3], float pie[3]);             /* encoder -> pie, marco de J0 */
-int  robot_inversa(const float pie[3], float q[3]);             /* pie, marco de J0 -> encoder */
+void robot_directa(const float q[3], float pie[3]);             /* encoder (convencion de la pata 1) -> pie, marco de J0 */
+int  robot_inversa(const float pie[3], float q[3]);             /* pie, marco de J0 -> encoder (convencion de la pata 1) */
+/* Lo mismo con el encoder de la pata de la posicion pos (signos por pata, robot.c). */
+void robot_directa_pata(int pos, const float q[3], float pie[3]);
+int  robot_inversa_pata(int pos, const float pie[3], float q[3]);
+float robot_signo(int pos, int j);                              /* +1 o -1 */
+void robot_poner_signo(int pos, int j, float s);
 void robot_j0_a_cuerpo(int pos, const float p[3], float out[3]);
 void robot_cuerpo_a_j0(int pos, const float p[3], float out[3]);
 float robot_factor_apoyo(int marcha);                           /* fraccion del ciclo en apoyo */
 int  robot_marcha(const robot_cfg_t *c, float fase, robot_pata_t pata[ROBOT_PATAS], float *margen);
 int  robot_validar(const robot_cfg_t *c, robot_val_t *v);
 float robot_margen(const robot_pata_t pata[ROBOT_PATAS]);       /* mm; < 0 = el centro cae fuera del apoyo */
+float robot_separacion(const robot_pata_t pata[ROBOT_PATAS], int i, int j);   /* mm en planta; 0 = se cruzan */

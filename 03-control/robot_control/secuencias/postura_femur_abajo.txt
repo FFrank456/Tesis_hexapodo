@@ -1,0 +1,13 @@
+# Postura de pie con el fémur hacia abajo y la tibia cerrada (pies bajo el chasis).
+# HACERLA CON EL ROBOT EN EL AIRE (soporte o sostenido) y luego apoyarlo: desde el suelo no se alcanza.
+# Final: fémur 0,19 rad abajo (~11 grados), tibia 0,88 rad; pie en (135, 0, -112): ~10 cm bajo la panza.
+# Brazo fémur-pie 85 mm (antes 142): el fémur necesita ~40 % menos par.
+# Validada: 10 s, 0,42 rad/s max. Columnas: pata t(s) x y z marco (P = marco de la pata, mm).
+1  4   216 0  -23  P
+1  6   135 0 -112  P
+2  4   216 0  -23  P
+2  6   135 0 -112  P
+3  4   216 0  -23  P
+3  6   135 0 -112  P
+4  4   216 0  -23  P
+4  6   135 0 -112  P

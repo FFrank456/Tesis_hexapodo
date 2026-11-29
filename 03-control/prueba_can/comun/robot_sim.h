@@ -8,3 +8,9 @@ void robot_iniciar(void);      /* carga la configuracion guardada */
 bool robot_comando(const char *palabra);
 void robot_sim_tick(void);
 void robot_ayuda(void);
+
+/* Para robot_mov.c (secuencias): postura, mapa de IDs y parar la marcha simulada. */
+#include "robot.h"
+const robot_cfg_t *robot_sim_cfg(void);
+int robot_sim_mapa(int pos);   /* ID CAN de la posicion 0..5 */
+void robot_sim_detener(void);

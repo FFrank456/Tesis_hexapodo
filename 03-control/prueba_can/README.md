@@ -29,6 +29,7 @@ Lo define `../pata_MOD_DRV/main/can_protocol.h`, y la maestra compila con ese mi
 | CERO | `04 máscara`: el encoder vale 0 en la pose actual (solo desarmada) | ACEPTADA o RECHAZADA |
 | DESARMAR | `05` | `04` DETENIDA |
 | IDENT | `06` | `06 mac0…mac5`: la MAC de la placa. Sirve para detectar dos placas con el mismo ID |
+| SEGUIR (27-nov) | `07 cL cH fL fH tL tH ms`: un punto de trayectoria para las 3 articulaciones, en **décimas de mrad** (int16), y el instante del punto en ms módulo 256 | ESTADO, RECHAZADA o DESARMADA |
 
 **ID de pata (22-nov):** las órdenes de la pata *n* van por `0x100 + n` y sus respuestas por `0x200 + n`, con n de 1 a 6. El ID ya no se compila: se asigna una vez por serie con `CAN,ID,n` (`CAN,ID` lo muestra) y queda en NVS, aparte de las ganancias, así que `NVS,ERASE` no lo borra. Una placa **sin ID** no atiende órdenes; solo obedece el PARO, sin responder.
 
@@ -207,7 +208,78 @@ A 500 kbit/s el bus admite unos 100 m de cable, y aquí mide menos de 2 m. El co
 - **Placa 6: bloquea el bus otra vez, ahora con el módulo nuevo.** El módulo se quedó **sin VCC** (soldadura abierta). Sin VCC, el SN65HVD230 se alimenta por su entrada D (CTX) a través del diodo de protección, CTX cae a 0–0,7 V y el bus queda dominante. Al resoldar VCC (3,29 V), el ESP32 ya sube CTX, pero el chip quedó dañado. Con `ctx1` mide: D 1,5 V, IO21 0,78 V, IO21↔D 0,3 Ω, CANH 2,7 V, CANL 0,3 V, **CANH−CANL 2,4 V (dominante en reposo)**, Rs 1,1 V. Su entrada D tiene una fuga a GND: hay que **cambiar el SN65HVD230 (VP230)**, o usar el VP231 o el VP232, que son compatibles pata a pata. Hasta entonces, la placa 6 va fuera del bus.
 - **Lección:** un transceptor sin VCC con el ESP32 encendido se daña y bloquea el bus. Revisar la soldadura de VCC del módulo en todas las placas.
 
-**Supuestos por confirmar en el robot:** los signos de encoder son iguales en las seis (en Fusion son copias giradas, no espejadas); el cero es la pose cero del CAD; el centro de masa está en el centro del cuerpo. Los límites usados son la intersección del CAN y los provisionales de MATLAB: coxa −0.5…0.6, fémur ±1 y tibia −1…0.7 rad.
+### Robot completo, fase 2: secuencias suaves de posturas (27-nov)
+
+Primera fase que **sí mueve** las seis patas a la vez. El cuerpo pasa por una lista de poses clave (altura, adelante/lado, alabeo, cabeceo y giro) con los pies fijos en el suelo, como si estuviera parado. Se prueba con el chasis apoyado y las patas en el aire.
+
+| Archivo | Qué hace |
+|---|---|
+| `comun/secuencia.c` | Cálculo puro: poses del cuerpo → pies → cinemática inversa, con perfil de **jerk mínimo** (10u³ − 15u⁴ + 6u⁵) entre poses, y validación de toda la secuencia a 50 Hz |
+| `comun/robot_mov.c` | Comandos `sec` y envío a las patas armadas con la orden **SEGUIR** a 50 Hz |
+| `tests/test_secuencia.js` | `node tests/test_secuencia.js`: traduce `secuencia.c` a JavaScript y lo prueba |
+| `../pata_MOD_DRV/main` | Orden SEGUIR en la pata (`leg_can_follow`) y modo seguimiento en `position_pi.h` |
+
+**Por qué hizo falta SEGUIR.** IR_A llama a `position_take_reference()`, que reinicia los lazos de posición y velocidad (y frena el motor si no tiene gravedad). Mandar IR_A a 50 Hz daría un movimiento a tirones. Con SEGUIR, la pata:
+
+- calcula la velocidad de avance con dos puntos seguidos y los instantes que pone la maestra (no los de llegada, que traen el retardo del bus), y la limita a su vmax de PLIMIT;
+- la suma al lazo de posición (velocidad = avance + Kp·error), sin reiniciar nada;
+- entre dos puntos adelanta la referencia a esa velocidad (como mucho 40 ms);
+- mientras la trayectoria se mueve (> 0.02 rad/s) no usa la banda de llegada ni la envolvente de frenado; una corrección < 0.05 rad/s en contra del sentido actual cuenta como cero, para no invertir en cada periodo;
+- si pasan 100 ms sin puntos, sostiene el último como un IR_A. IR_A cancela el seguimiento.
+
+**Partida.** El primer tramo va de los ángulos que tienen las patas ahora a la primera pose, en el espacio articular, con jerk mínimo y un pico de 0.35 rad/s (2 s como mínimo). Si una articulación está fuera del rango del CAN (por ejemplo el fémur colgando en +1.0098 rad), la partida se recorta al rango y se avisa.
+
+**Validación** (antes de mover nada, con la pose real de las patas): alcance, límites (coxa −0.5…0.6, fémur ±1, tibia −1…0.7 rad), separación ≥ 25 mm entre patas vecinas, estabilidad con los seis pies apoyados y velocidad articular ≤ 1 rad/s. Cerca de la pierna estirada la velocidad se dispara antes de quedar fuera de alcance, así que suele saltar "velocidad".
+
+**Validar tarda ≈ 0,6 s en el S3** (demo de 56 s, medido el 27-nov; sale como último campo de `SEC,VALIDA`), más que los 0,5 s del latido. Por eso la validación llama a `maestra_latido()` cada 20 puntos; sin eso, las patas armadas se soltaban antes del primer punto y la secuencia abortaba en t = 0,03 s con «pata desarmada».
+
+**Durante la ejecución** la maestra aborta y deja de mandar puntos (las patas sostienen el último) si una pata no responde 3 veces seguidas, se desarma o rechaza un punto. El corte por error de seguimiento (más de X rad durante 1 s) está **apagado por defecto desde el 27-nov**: la pata 4 se atrasaba (0,34 rad en el fémur y 0,47 en la tibia al levantarse) y abortaba todo. Apagado, solo avisa una vez por pata; `sec error 0.3` lo enciende y `sec error 0` lo apaga. Al terminar imprime el error máximo y RMS de cada articulación (`SECR`).
+
+**Rango con radio 182 mm y altura 75 mm** (test de PC): altura del cuerpo 51…91 mm, alabeo ±7°, cabeceo ±8°, giro ±20°, adelante/atrás ±15 mm y de lado ±11 mm. Lo limita sobre todo la tibia (0.7 rad). La demostración (`sec demo`, 56 s) usa movimientos más pequeños: agacharse 18 mm, levantarse, subir 12 y bajar 12 mm, ±7° de alabeo y cabeceo, ±10° de giro, ±12 mm adelante y ±7 mm de lado, y volver a agacharse. Su velocidad articular máxima es 0.47 rad/s.
+
+| Comando | Qué hace |
+|---|---|
+| `sec` | Lista de poses (`SECK`) |
+| `sec demo` · `sec borrar` | Carga la demostración · vacía la lista |
+| `sec k t x y alt alabeo cabeceo giro` | Agrega una pose (s, mm, grados); t = tiempo para llegar desde la anterior |
+| `sec validar` | Valida desde la pose actual de las patas |
+| `sec sim` | La recorre sin mover nada (`SIMP` para la interfaz) |
+| `armar todas` | Arma las patas que responden |
+| `sec 1` · `sec 0` | Ejecuta en las patas armadas · detiene (las patas sostienen la última pose) |
+
+En `robot_dashboard.html`, pestaña **Secuencia**: se escriben las poses (una por línea), *Enviar y validar*, *Previsualizar sin mover*, *Armar todas*, *Ejecutar*, *Detener* y *Desarmar todas*. Muestra el avance, el resumen del error y la gráfica de consigna contra medida de la pata elegida en la pestaña Robot. El CSV de Diagnóstico guarda la consigna en las columnas `sim_*`.
+
+#### Primera prueba de la secuencia, paso a paso
+
+1. **Cargar el firmware nuevo en las seis patas** (cada una, unos 30 s). Sin él, la pata responde RECHAZADA (formato) al primer punto y la maestra aborta. Cierra antes el dashboard de la pata o cualquier monitor de ese puerto. Desde `03-control/pata_MOD_DRV`, con el puerto de cada pata:
+   ```powershell
+   . C:\Espressif\tools\Microsoft.v5.4.4.PowerShell_profile.ps1
+   idf.py -p COM5 flash
+   ```
+   Debe terminar en `Hash of data verified`. El ID de pata, las ganancias y la pose de arranque están en NVS y se conservan.
+2. **Cargar la maestra** desde `03-control/prueba_can/maestra_s3`: `idf.py -B build_cli -p COM4 flash` (≈ 30 s).
+3. **Poner cada pata en su pose de arranque** (la guardada con `NVS,POSE`, o la del cero) y encender. Abrir `robot_dashboard.html`, *Conectar maestra*. En la pestaña Robot, las 6 patas deben salir *responde*. Si alguna se dibuja torcida, su cero está mal: con la pata desarmada, sostenla con la coxa centrada, el fémur horizontal y la tibia alineada con él, y pulsa **Cero aquí** en su tarjeta (manda `pN cero todo`). El cero dura hasta apagar la placa; al encender vuelve la pose de arranque guardada en su NVS. En Diagnóstico hay una línea para mandar cualquier comando a la maestra.
+4. **Previsualizar.** Pestaña Secuencia: *Cargar demostración* y *Previsualizar sin mover*. En la vista superior y la lateral se ven las consignas (discontinuas). Debe decir *Válida* en verde. Si sale *Rechazada*, el texto dice por qué y en qué pata.
+5. **Encender V_MOT**, *Armar todas* (la consola debe decir `ARMADAS,6`) y *Ejecutar*. Dura ≈ 1 min. Ten la mano en **Esc**.
+6. **Qué mirar:** que cada pata se mueva sin tirones y en el sentido de la vista lateral, y la gráfica de Seguimiento. Al final, el resumen de error. Con el *stick-slip* de los bujes de PLA se espera un error de algunas centésimas de rad.
+7. **Si algo falla:** *Abortada: no sigue la trayectoria* → esa articulación no alcanzó a la consigna (fricción, ganancias o un tope): mira cuál en la gráfica. *Una pata rechazó un punto* → mira la consola: "formato" es firmware viejo, "fuera de rango" es un cero mal puesto. Si una pata se mueve al revés, para con Esc: el signo de su encoder o su cero no coinciden con los supuestos de abajo.
+8. Al terminar las patas siguen armadas sosteniendo la última pose. *Desarmar todas* las suelta (el fémur cae).
+
+**Signos de encoder por pata (medidos el 27-nov).** No son iguales en las seis. Respecto de la pata 1, que es la del modelo, leen al revés: la 2 coxa y tibia, la 3 y la 4 fémur y tibia, la 5 tibia y la 6 fémur. La maestra guarda un signo por posición y articulación (`k_inv_def` en `comun/robot.c`, comando `signos <pos> <c> <f> <t>`, se conserva con `guardar`, tabla en la pestaña Marcha del dashboard). La inversa, la marcha y las secuencias trabajan con el modelo de la pata 1 y pasan al encoder de cada pata al final (`robot_inversa_pata`); el dashboard aplica los mismos signos para dibujar. La pata no sabe nada de esto: recibe y devuelve ángulos de SU encoder, y el rango del CAN (coxa −0.5…1.5, tibia −1…0.7) se comprueba en ese encoder, así que en una articulación invertida el rango del modelo queda espejado (por ejemplo, la tibia de la 2 solo admite −0.7…1.0 del modelo). Si la gravedad (GRAV/GRAV2) de una pata invertida se copió de la pata 1, tiene el signo cambiado. Se corrige con `tools/gravedad_signos.py` (una placa por USB, desarmada): `referencia COM_de_la_1` lee la pata 1, y `ver COMx n` / `aplicar COMx n` muestran y guardan (NVS,SAVE) la de la pata n. En una articulación invertida, GRAV G, θ0 pasa a G, π − θ0; en GRAV2 el acoplamiento c se multiplica por los signos de las dos articulaciones y θ0 pasa a π − θ0 si esta está invertida. Si la gravedad actual de una pata no es ni la de la pata 1 ni la corregida, el script no la toca (salvo `--forzar`). Se usa el Python del ESP-IDF, que trae pyserial: `C:\Espressif\tools\python\v5.4.4\venv\Scripts\python.exe`.
+
+**Aplicado el 27-nov** con la referencia de la pata 1 (fémur GRAV 0.0677, θ0 −3.1000; tibia GRAV 0.0102, θ0 −2.9680; GRAV2 de los dos 0.0070, θ0 −2.9487, c +1), comprobado tras reiniciar cada placa:
+
+| Pata | Fémur θ0 | Tibia θ0 | GRAV2 θ0 fémur / tibia | c |
+|---|---|---|---|---|
+| 2 | −3.1000 | −0.1736 | −2.9487 / −0.1929 | −1 |
+| 3 | −0.0416 | −0.1736 | −0.1929 / −0.1929 | +1 |
+| 4 | −0.0416 | −0.1736 | −0.1929 / −0.1929 | +1 (tenía otra gravedad, en la convención de la pata 1, y la tibia sin GRAV2: se reemplazó) |
+| 5 | −3.1000 | −0.1736 | −2.9487 / −0.1929 | −1 |
+| 6 | −0.0416 | −2.9680 | −0.1929 / −2.9487 | −1 (tenía GRAV2 0.0102: se reemplazó) |
+
+Si se vuelve a usar *Enviar al ESP32* del dashboard de una pata, ese botón manda la gravedad de la pata 1 sin corregir: después hay que correr `aplicar` otra vez en esa pata.
+
+**Supuestos por confirmar en el robot:** el cero es la pose cero del CAD; el centro de masa está en el centro del cuerpo. Los límites usados son la intersección del CAN y los provisionales de MATLAB: coxa −0.5…0.6, fémur ±1 y tibia −1…0.7 rad.
 
 **Resultado:** con tibia ≤ 0.7 rad, radio 182 y altura 75 mm, el paso máximo es de 28 mm con 15 mm de elevación, 18 mm con 20 mm y ninguno (< 2 mm) con 25 mm. El límite de la tibia es lo que más restringe la marcha; medir su rango real antes de ampliarlo.
 ## Secuencia de prueba

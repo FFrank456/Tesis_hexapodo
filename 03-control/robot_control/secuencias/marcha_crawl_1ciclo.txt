@@ -1,0 +1,56 @@
+﻿# Marcha de arrastre (crawl): una pata en el aire a la vez, orden de vuelo 3 -> 1 -> 4 -> 2.
+# Antes de cada vuelo el cuerpo se desplaza (los 4 pies se mueven juntos) para dejar el centro >= 15 mm
+# dentro del triangulo de apoyo. Paso 24 mm, elevacion 50 mm, 1 ciclo(s): 56 s, avanza 24 mm.
+# Columnas: pata  t(s)  x  y  z  marco (P = marco de la pata, mm). Todas las patas empiezan a la vez.
+# Pata 1 (delantera izquierda)
+1  4       185      0    -60  P
+1  4     181.2   17.2    -60  P
+1  8     181.2   17.2    -60  P
+1  4     189.5    8.9    -60  P
+1  2     189.5    8.9    -10  P
+1  4     206.4   -8.1    -10  P
+1  2     206.4   -8.1    -60  P
+1  4     176.3   -4.7    -60  P
+1  8     176.3   -4.7    -60  P
+1  4     184.6  -12.9    -60  P
+1  8     184.6  -12.9    -60  P
+1  4       185      0    -60  P
+# Pata 2 (delantera derecha)
+2  4     193.5    8.5    -60  P
+2  4     176.3    4.7    -60  P
+2  8     176.3    4.7    -60  P
+2  4     184.6     13    -60  P
+2  8     184.6     13    -60  P
+2  4     181.2  -17.2    -60  P
+2  8     181.2  -17.2    -60  P
+2  4     189.4   -8.9    -60  P
+2  2     189.4   -8.9    -10  P
+2  4     206.4    8.1    -10  P
+2  2     206.4    8.1    -60  P
+2  4     193.5    8.5    -60  P
+# Pata 3 (trasera izquierda)
+3  4     189.2    4.2    -60  P
+3  4     206.5    8.1    -60  P
+3  2     206.5    8.1    -10  P
+3  4     189.5   -8.9    -10  P
+3  2     189.5   -8.9    -60  P
+3  4     181.2  -17.2    -60  P
+3  8     181.2  -17.2    -60  P
+3  4     184.6     13    -60  P
+3  8     184.6     13    -60  P
+3  4     176.3    4.7    -60  P
+3  8     176.3    4.7    -60  P
+3  4     189.2    4.2    -60  P
+# Pata 4 (trasera derecha)
+4  4     180.8    4.2    -60  P
+4  4     184.6    -13    -60  P
+4  8     184.6    -13    -60  P
+4  4     176.3   -4.7    -60  P
+4  8     176.3   -4.7    -60  P
+4  4     206.4   -8.1    -60  P
+4  2     206.4   -8.1    -10  P
+4  4     189.5    8.9    -10  P
+4  2     189.5    8.9    -60  P
+4  4     181.2   17.2    -60  P
+4  8     181.2   17.2    -60  P
+4  4     180.8    4.2    -60  P
